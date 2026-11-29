@@ -1,0 +1,36 @@
+{
+	"name": "Masked",
+	"author": "invented",
+	"variant": "dark",
+	"palette": {
+		"base00": "#131313",
+		"base01": "#1c1c1c",
+		"base02": "#292929",
+		"base03": "#444444",
+		"base04": "#777777",
+		"base05": "#dddddd",
+		"base06": "#eeeeee",
+		"base07": "#ffffff",
+		"base08": "#d25a5a",
+		"base09": "#c98b4a",
+		"base0A": "#d6b35e",
+		"base0B": "#74b36a",
+		"base0C": "#5ab6b6",
+		"base0D": "#6b9fe0",
+		"base0E": "#b87ac9",
+		"base0F": "#b76b55",
+		"base10": "#0d0d0d",
+		"base11": "#080808",
+		"base12": "#e07070",
+		"base13": "#dba45e",
+		"base14": "#8dcc82",
+		"base15": "#72cccc",
+		"base16": "#87b8f0",
+		"base17": "#cc95d9"
+	},
+	"roles": {
+		"fg-muted": "base11",
+		"accent": "base0D",
+		"unknown-role": "#123456"
+	}
+}

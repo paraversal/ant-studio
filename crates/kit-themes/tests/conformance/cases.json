@@ -1,0 +1,210 @@
+{
+	"cases": [
+		{
+			"name": "saved theme wins",
+			"saved": "night",
+			"appearance": "light",
+			"current": true,
+			"expected": "night"
+		},
+		{
+			"name": "system uses current for dark",
+			"saved": "system",
+			"appearance": "dark",
+			"current": true,
+			"expected": "masked"
+		},
+		{
+			"name": "system falls through to defaults for light",
+			"saved": "system",
+			"appearance": "light",
+			"current": true,
+			"expected": "day"
+		},
+		{
+			"name": "unknown saved id falls back",
+			"saved": "missing",
+			"appearance": "dark",
+			"current": true,
+			"expected": "masked"
+		},
+		{
+			"name": "missing saved choice falls back",
+			"saved": null,
+			"appearance": "light",
+			"current": true,
+			"expected": "day"
+		},
+		{
+			"name": "current.json may be missing",
+			"saved": "system",
+			"appearance": "dark",
+			"current": false,
+			"expected": "night"
+		},
+		{
+			"name": "an unknown id in current.json falls through to defaults",
+			"saved": "system",
+			"appearance": "dark",
+			"current": {
+				"dark": "gone"
+			},
+			"expected": "night"
+		},
+		{
+			"name": "without current or defaults the first listed theme",
+			"saved": "system",
+			"appearance": "dark",
+			"current": false,
+			"defaults": {},
+			"expected": "day"
+		},
+		{
+			"name": "a theme of the other appearance wins when it was saved",
+			"saved": "day",
+			"appearance": "dark",
+			"current": true,
+			"expected": "day"
+		},
+		{
+			"name": "empty index uses the app fallback",
+			"saved": "system",
+			"appearance": "dark",
+			"current": false,
+			"empty": true,
+			"expected": null
+		}
+	],
+	"resolved": {
+		"night": {
+			"bg": "#101216",
+			"accent": "#ff8a3d",
+			"fg-muted": "#727a88",
+			"info": "#56b6c2"
+		},
+		"day": {
+			"bg": "#f7f4ec",
+			"accent": "#235f9e",
+			"error": "#b3261e"
+		},
+		"masked": {
+			"bg": "#131313",
+			"fg-muted": "#080808",
+			"accent": "#6b9fe0"
+		},
+		"extra": {
+			"bg": "#101216",
+			"extra-role": "#c678dd"
+		}
+	},
+	"schemes": [
+		{
+			"name": "no palette is not a theme",
+			"scheme": {
+				"variant": "dark",
+				"roles": {
+					"bg": "#000000"
+				}
+			},
+			"expected": null
+		},
+		{
+			"name": "a palette that is no object is not a theme",
+			"scheme": {
+				"variant": "dark",
+				"palette": []
+			},
+			"expected": null
+		},
+		{
+			"name": "no variant is not a theme",
+			"scheme": {
+				"palette": {}
+			},
+			"expected": null
+		},
+		{
+			"name": "a blank name is the id",
+			"scheme": {
+				"name": "  ",
+				"variant": "dark",
+				"palette": {}
+			},
+			"expected": {
+				"name": "x",
+				"roles": {}
+			}
+		},
+		{
+			"name": "a name that is no text is the id",
+			"scheme": {
+				"name": 3,
+				"variant": "light",
+				"palette": {}
+			},
+			"expected": {
+				"name": "x",
+				"roles": {}
+			}
+		},
+		{
+			"name": "a bad colour, a bad role and an unknown slot are left out",
+			"scheme": {
+				"name": "X",
+				"variant": "dark",
+				"palette": {
+					"base00": "#ABCDEF",
+					"base01": "red",
+					"base02": 4
+				},
+				"roles": {
+					"bg": "base00",
+					"fg": "base01",
+					"link": "base09",
+					"accent": "#12",
+					"error": 7,
+					"info": "#AABBCC"
+				}
+			},
+			"expected": {
+				"name": "X",
+				"roles": {
+					"bg": "#abcdef",
+					"info": "#aabbcc"
+				}
+			}
+		}
+	],
+	"selections": [
+		{
+			"name": "one bad key does not take the other",
+			"input": {
+				"dark": "night",
+				"light": 3
+			},
+			"expected": {
+				"dark": "night",
+				"light": null
+			}
+		},
+		{
+			"name": "unknown keys are ignored",
+			"input": {
+				"light": "day",
+				"at": 1
+			},
+			"expected": {
+				"dark": null,
+				"light": "day"
+			}
+		},
+		{
+			"name": "not an object",
+			"input": [],
+			"expected": {
+				"dark": null,
+				"light": null
+			}
+		}
+	]
+}

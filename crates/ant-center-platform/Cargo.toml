@@ -1,0 +1,10 @@
+[package]
+name = "ant-center-platform"
+description = "OS effects behind traits and the shared data directory."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

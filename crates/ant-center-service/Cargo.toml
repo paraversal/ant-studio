@@ -1,0 +1,23 @@
+[package]
+name = "ant-center-service"
+description = "Ant Studio use cases and DTOs, over core, store and platform."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ant-center-core.workspace = true
+ant-center-store.workspace = true
+ant-center-platform.workspace = true
+kit-ipc = { workspace = true, features = ["specta"] }
+kit-themes.workspace = true
+specta.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

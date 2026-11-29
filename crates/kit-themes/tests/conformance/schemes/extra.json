@@ -1,0 +1,35 @@
+{
+	"name": "Extra",
+	"author": "invented",
+	"variant": "dark",
+	"unused": { "anything": true },
+	"palette": {
+		"base00": "#101216",
+		"base01": "#171a20",
+		"base02": "#20242c",
+		"base03": "#4a505c",
+		"base04": "#727a88",
+		"base05": "#d7dce5",
+		"base06": "#e5e9ef",
+		"base07": "#f2f4f7",
+		"base08": "#e06c75",
+		"base09": "#d19a66",
+		"base0A": "#e5c07b",
+		"base0B": "#98c379",
+		"base0C": "#56b6c2",
+		"base0D": "#61afef",
+		"base0E": "#c678dd",
+		"base0F": "#be5046",
+		"base10": "#0b0d10",
+		"base11": "#08090b",
+		"base12": "#ff7b86",
+		"base13": "#e6aa74",
+		"base14": "#a9d68a",
+		"base15": "#6fd0dd",
+		"base16": "#7fc4ff",
+		"base17": "#d998ee"
+	},
+	"roles": {
+		"extra-role": "base0E"
+	}
+}

@@ -1,0 +1,18 @@
+{
+	"bg": "base00",
+	"bg-inset": "base10",
+	"surface": "base01",
+	"surface-raised": "base02",
+	"border": "base02",
+	"selection": "base02",
+	"fg": "base05",
+	"fg-muted": "base04",
+	"fg-subtle": "base03",
+	"accent": "base0D",
+	"on-accent": "base00",
+	"link": "base0D",
+	"info": "base0C",
+	"success": "base0B",
+	"warning": "base0A",
+	"error": "base08"
+}

@@ -1,0 +1,24 @@
+# kit:kit-ipc@1.1.0 — library file, do not edit. Update with: kit update kit-ipc
+[package]
+name = "kit-ipc"
+description = "The IPC error shape and development bridge shared by kit's desktop templates."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+specta = ["dep:specta"]
+bridge = ["dep:tiny_http"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# `log`: an app without a tracing subscriber still gets the errors in its log file.
+tracing = { version = "0.1", features = ["log"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
+tiny_http = { version = "0.12", optional = true }

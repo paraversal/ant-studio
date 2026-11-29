@@ -1,0 +1,19 @@
+[package]
+name = "ant-center-bridge"
+description = "Development bridge: the graph commands for a plain browser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+kit-ipc = { workspace = true, features = ["bridge"] }
+ant-center-service.workspace = true
+ant-center-platform.workspace = true
+
+[[bin]]
+name = "ant-center-bridge"
+path = "src/main.rs"

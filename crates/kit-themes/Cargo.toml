@@ -1,0 +1,25 @@
+# kit:kit-themes@2.0.0 — library file, do not edit. Update with: kit update kit-themes
+[package]
+name = "kit-themes"
+description = "The user's global theme index: Base24 themes with semantic roles, a reader, a picker and an optional watcher."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+specta = ["dep:specta"]
+watch = ["dep:notify"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"], optional = true }
+notify = { version = "8", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

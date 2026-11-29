@@ -1,0 +1,34 @@
+{
+	"name": "Day",
+	"author": "invented",
+	"variant": "light",
+	"palette": {
+		"base00": "#f7f4ec",
+		"base01": "#fffdf7",
+		"base02": "#e8e1d3",
+		"base03": "#b6ad9d",
+		"base04": "#6f675b",
+		"base05": "#24211c",
+		"base06": "#191713",
+		"base07": "#0e0d0b",
+		"base08": "#b3261e",
+		"base09": "#9a5b13",
+		"base0A": "#8a5a00",
+		"base0B": "#2f6f3b",
+		"base0D": "#235f9e",
+		"base0E": "#7a3f8f",
+		"base0F": "#8a4b2a",
+		"base10": "#efe9dc",
+		"base11": "#e4dccb",
+		"base12": "#d1453b",
+		"base13": "#b87921",
+		"base14": "#4a8a56",
+		"base15": "#3d7f8a",
+		"base16": "#3d7fbb",
+		"base17": "#a064b5"
+	},
+	"roles": {
+		"fg-muted": "base04",
+		"error": "#b3261e"
+	}
+}
