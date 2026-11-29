@@ -1,0 +1,17 @@
+[package]
+name = "ant-center-export-bindings"
+description = "Writes the TypeScript IPC bindings from the Tauri shell."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ant-center-app = { path = "../../app/src-tauri" }
+
+[[bin]]
+name = "export-bindings"
+path = "src/main.rs"

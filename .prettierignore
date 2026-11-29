@@ -1,0 +1,10 @@
+node_modules/
+target/
+build/
+.svelte-kit/
+app/src/lib/ipc/bindings.ts
+app/src-tauri/gen/
+*.md
+kit.lock.json
+**/conformance/schemes/broken.json
+app/src/lib/kit/themes/themes.js

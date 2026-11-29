@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "app/src-tauri", "tools/export-bindings"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+ant-center-core = { path = "crates/ant-center-core" }
+ant-center-store = { path = "crates/ant-center-store" }
+ant-center-platform = { path = "crates/ant-center-platform" }
+ant-center-service = { path = "crates/ant-center-service" }
+ant-center-bridge = { path = "crates/ant-center-bridge" }
+kit-ipc = { path = "crates/kit-ipc" }
+kit-themes = { path = "crates/kit-themes", features = ["specta", "watch"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rusqlite = { version = "0.43", features = ["bundled"] }
+tempfile = "3"
+
+tauri = { version = "2.12.5" }
+tauri-build = { version = "2.7.4" }
+tauri-plugin-dialog = "2.8.4"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-log = "2.10.2"
+tauri-plugin-single-instance = "2.5.5"
+tauri-specta = { version = "=2.0.0-rc.28", features = ["derive", "typescript"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive", "serde_json"] }
+specta-typescript = "=0.0.15"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"

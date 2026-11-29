@@ -1,0 +1,576 @@
+{
+  "lockVersion": 1,
+  "layout": {
+    "web": "app"
+  },
+  "template": {
+    "name": "tauri-svelte",
+    "version": "1.1.0",
+    "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a"
+  },
+  "items": {
+    "principles": {
+      "version": "1.0.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "docs/design/principles/DESIGN.md": {
+          "from": "principles/DESIGN.md",
+          "kind": "library",
+          "sha256": "526bc93d69a9d3c1bd86742966a3d5bb4e7d4928da0985a33758b7c1c402c653"
+        },
+        "docs/design/principles/MOTION.md": {
+          "from": "principles/MOTION.md",
+          "kind": "library",
+          "sha256": "a51d5592d87b7148e1ba076b31727a5c235aa8aa32b3c718007f733d76e7da01"
+        },
+        "docs/design/principles/WRITING.md": {
+          "from": "principles/WRITING.md",
+          "kind": "library",
+          "sha256": "33ee25d84896668aa063332af1bda06e6f20b5c5ac7eac7be024ca76fd0ece51"
+        },
+        "docs/design/principles/CHECKLIST.md": {
+          "from": "principles/CHECKLIST.md",
+          "kind": "library",
+          "sha256": "304bbba4223761985c183cf874b53af8e25b44539c398daa02efc4d223c7a61e"
+        },
+        "docs/design/principles/fonts.json": {
+          "from": "principles/fonts.json",
+          "kind": "library",
+          "sha256": "01ed26caaeb2873a998290581f67ecec1cc7c4d3ea429633beaf722278261bb0"
+        },
+        "docs/design/README.md": {
+          "from": "principles/app-design-template.md",
+          "kind": "owned",
+          "sha256": "b2a81276705b8d61296f4d3e2f161a4c816717dfd6a7993d8528015834bf9102"
+        },
+        "docs/design/motion.md": {
+          "from": "principles/motion-template.md",
+          "kind": "owned",
+          "sha256": "af2e91d9d3311c54f3287f69e12b14cf1d9b961c8e353d2c3b5a9fb5bceaaa1d"
+        }
+      }
+    },
+    "tokens": {
+      "version": "1.0.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/kit/tokens/contract.ts": {
+          "from": "packages/tokens/src/contract.ts",
+          "kind": "library",
+          "sha256": "4f5f6755e59c99a09a9f0c9313058976d2d395cb951ac9f67971b5ad2dce22ea"
+        },
+        "app/src/lib/kit/tokens/base.css": {
+          "from": "packages/tokens/src/base.css",
+          "kind": "library",
+          "sha256": "3deaaa3fd2598ae42c939a5b4ecc7ed83a7c6667b526e9413aa5e7b590d307f3"
+        },
+        "app/src/lib/kit/tokens/forms.css": {
+          "from": "packages/tokens/src/forms.css",
+          "kind": "library",
+          "sha256": "ada09f59b39b8cffe954eeab9b70a35f3867b36bbf810221a5ca09abd7a84593"
+        },
+        "app/src/lib/kit/tokens/check.ts": {
+          "from": "packages/tokens/src/check.ts",
+          "kind": "library",
+          "sha256": "04ea349118e1895c56aaa9d7d343165797d7980dc307ee08620743815e3e5ad1"
+        },
+        "app/src/lib/kit/tokens/index.ts": {
+          "from": "packages/tokens/src/index.ts",
+          "kind": "library",
+          "sha256": "cb28b54daebddd94ccec50cd4cc24af25a1504921cfbf145b372a93da24b4b47"
+        },
+        "app/src/lib/styles/tokens.css": {
+          "from": "packages/tokens/owned/tokens.css",
+          "kind": "owned",
+          "sha256": "71ddb1eb980713986c865e05a7348a25f712afbcabfb5b1a16f660ab878d6bda"
+        },
+        "app/src/lib/styles/tokens.test.ts": {
+          "from": "packages/tokens/owned/tokens.test.ts",
+          "kind": "owned",
+          "sha256": "98729589b2b99649bf8412f1ee76b7f3bb315d779a7438d35726ae3a8f016630"
+        }
+      }
+    },
+    "motion": {
+      "version": "1.0.1",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/kit/motion/define.ts": {
+          "from": "packages/motion/define.ts",
+          "kind": "library",
+          "sha256": "99f273d1dd8c82b8a7d2342d6acaf251763ac4b393dae60e5a82f3acb0e237c7"
+        },
+        "app/src/lib/kit/motion/level.ts": {
+          "from": "packages/motion/level.ts",
+          "kind": "library",
+          "sha256": "0cea89c18c34b0a41a9634cc9031ac6c264cc88872f50956319d4833704d581f"
+        },
+        "app/src/lib/kit/motion/mode.svelte.ts": {
+          "from": "packages/motion/mode.svelte.ts",
+          "kind": "library",
+          "sha256": "ce48f3b6a25ae3f7177b495d871def45507665332d2221abe1398ea3f04b3d56"
+        },
+        "app/src/lib/kit/motion/easing.ts": {
+          "from": "packages/motion/easing.ts",
+          "kind": "library",
+          "sha256": "6dcb9806f1aca2ef53808e03b6a4e7ca849021cd85fca93b9828c946c8ed96a0"
+        },
+        "app/src/lib/kit/motion/effects.ts": {
+          "from": "packages/motion/effects.ts",
+          "kind": "library",
+          "sha256": "1a8f432633ca42226ce2fd25ed2d363eb407b6b8c4ad02665728d9a4480939b7"
+        },
+        "app/src/lib/kit/motion/index.ts": {
+          "from": "packages/motion/index.ts",
+          "kind": "library",
+          "sha256": "65bf9eeef9edf1ca9a928da1ea3b9f76c38de25339c7b566bbf30c82428a9535"
+        },
+        "app/src/lib/kit/motion/Rolling.svelte": {
+          "from": "packages/motion/Rolling.svelte",
+          "kind": "library",
+          "sha256": "2e634aad68c78ba73924737e1ecd655fe087b8822952d613d8b1a4cbd417e206"
+        },
+        "app/src/lib/kit/motion/Check.svelte": {
+          "from": "packages/motion/Check.svelte",
+          "kind": "library",
+          "sha256": "bccf56558a8c850a73a1af2dd128c9459c8e9994f7a2a604894d50af18a1e59a"
+        },
+        "app/src/lib/kit/motion/MotionTrial.svelte": {
+          "from": "packages/motion/MotionTrial.svelte",
+          "kind": "library",
+          "sha256": "c23de667c0692cc8f09671d99ce9be1065a4e9e470706f3b6c089fac97802c3d"
+        },
+        "app/src/lib/motion/choices.ts": {
+          "from": "packages/motion/owned/choices.ts",
+          "kind": "owned",
+          "sha256": "ae370c478be44bafe5b750ac57eb437d17cf2436aa537202bde4932c284f4b6e"
+        }
+      }
+    },
+    "format": {
+      "version": "1.1.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/kit/format/number.ts": {
+          "from": "packages/format/number.ts",
+          "kind": "library",
+          "sha256": "5458c3565e47118fb26ac690e844346124d19e0d9e9fb340a083a276bd403b24"
+        },
+        "app/src/lib/kit/format/money.ts": {
+          "from": "packages/format/money.ts",
+          "kind": "library",
+          "sha256": "a904896ae8ec30c95913c755b91f08ae8c18be71f8e4bd237058de243295c7b8"
+        },
+        "app/src/lib/kit/format/parse.ts": {
+          "from": "packages/format/parse.ts",
+          "kind": "library",
+          "sha256": "2ab7b428580696a7550b1e0a64dcbad4ae7d205c3128b2d73f868a75ae736073"
+        },
+        "app/src/lib/kit/format/bytes.ts": {
+          "from": "packages/format/bytes.ts",
+          "kind": "library",
+          "sha256": "2b7bcf98d67053a36ae35f43d443720fe99d6f9e9c177263aa29bcd073dacf04"
+        },
+        "app/src/lib/kit/format/dates.ts": {
+          "from": "packages/format/dates.ts",
+          "kind": "library",
+          "sha256": "7bc765589a50663734ffcde6c2b621386027631b4d53bc8ca4fde120321e9e23"
+        },
+        "app/src/lib/kit/format/index.ts": {
+          "from": "packages/format/index.ts",
+          "kind": "library",
+          "sha256": "44e1c95b180f2296b21eb9fa380e2e3a30b34a0b73abb6ec59089b3838af11fb"
+        }
+      }
+    },
+    "desktop": {
+      "version": "1.1.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/kit/desktop/shortcuts.ts": {
+          "from": "packages/desktop/shortcuts.ts",
+          "kind": "library",
+          "sha256": "33613706a00b862e4365dccd356ed1e3a6220597b2dc401ab4f3e23fb6a1214d"
+        },
+        "app/src/lib/kit/desktop/platform.ts": {
+          "from": "packages/desktop/platform.ts",
+          "kind": "library",
+          "sha256": "1b5b5062479954cdec4248edd98c600151723a72f7f659751f92e127709244ff"
+        },
+        "app/src/lib/kit/desktop/window.ts": {
+          "from": "packages/desktop/window.ts",
+          "kind": "library",
+          "sha256": "1d98885e5dd65161df04429b77a565bc7e874d9c0c2308d9c8064549a6dcb3e8"
+        },
+        "app/src/lib/kit/desktop/clipboard.ts": {
+          "from": "packages/desktop/clipboard.ts",
+          "kind": "library",
+          "sha256": "b05be54d9a057e2eea0d0ed6c4341c4f273681aaea02bb4ab123e39a6afebea1"
+        },
+        "app/src/lib/kit/desktop/opener.ts": {
+          "from": "packages/desktop/opener.ts",
+          "kind": "library",
+          "sha256": "10c7ef20e3196f62b56e078eca124f6fdd9188ab9de3647e27aefbaf4b55a526"
+        },
+        "app/src/lib/kit/desktop/drop.ts": {
+          "from": "packages/desktop/drop.ts",
+          "kind": "library",
+          "sha256": "e82d17f69941831a07b151914ed8bc07eaf4d9c52d8e8eab3dc297d61b744431"
+        },
+        "app/src/lib/kit/desktop/index.ts": {
+          "from": "packages/desktop/index.ts",
+          "kind": "library",
+          "sha256": "ca3cf10c074e9253b0ecef4fe832a1c9aebf114c2ecbb3575961eeda88edd4e5"
+        }
+      }
+    },
+    "ui": {
+      "version": "1.2.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/components/Button.svelte": {
+          "from": "packages/ui/Button.svelte",
+          "kind": "owned",
+          "sha256": "0fd9a39ff14af88fb07eb95e0bff91369f878803f8f4def2747612ab1b193295"
+        },
+        "app/src/lib/components/IconButton.svelte": {
+          "from": "packages/ui/IconButton.svelte",
+          "kind": "owned",
+          "sha256": "5cb10031a4cb5ea7b75a6ce67a2e5dc1303806bf85c54382f51fdf85c7811863"
+        },
+        "app/src/lib/components/Kbd.svelte": {
+          "from": "packages/ui/Kbd.svelte",
+          "kind": "owned",
+          "sha256": "03a7ea9d0f1310af008c42579613d8ed10de3f5540833173c04b62ff2e611f8e"
+        },
+        "app/src/lib/components/Field.svelte": {
+          "from": "packages/ui/Field.svelte",
+          "kind": "owned",
+          "sha256": "d478ad320acb108294c58951ff0111a11c3620c680ebb4b179f2589918cb9eca"
+        },
+        "app/src/lib/components/TextField.svelte": {
+          "from": "packages/ui/TextField.svelte",
+          "kind": "owned",
+          "sha256": "2155cb01a9e1d6096ab42b6ae2ad64ec9619537f1d69902c8c0378ebcebf9788"
+        },
+        "app/src/lib/components/NumberField.svelte": {
+          "from": "packages/ui/NumberField.svelte",
+          "kind": "owned",
+          "sha256": "b68e09025f50ee00ec7fdfcc982944b06a40d28c9a1d589a86ee481146e86ca4"
+        },
+        "app/src/lib/components/Select.svelte": {
+          "from": "packages/ui/Select.svelte",
+          "kind": "owned",
+          "sha256": "d02560f9d350ea1ff0770213207930ab0116ddfc8a56da146b5e6cfaf4e1bbfb"
+        },
+        "app/src/lib/components/Switch.svelte": {
+          "from": "packages/ui/Switch.svelte",
+          "kind": "owned",
+          "sha256": "0dc7bf3f28483699792ee9d2e171d9a2a6f264329f17c9b98ea279bdbec55660"
+        },
+        "app/src/lib/components/Segmented.svelte": {
+          "from": "packages/ui/Segmented.svelte",
+          "kind": "owned",
+          "sha256": "f57f3c0bd8d4a72469775964d7e1464ffc9d31bbaeb660c4134310877b955c29"
+        },
+        "app/src/lib/components/Chip.svelte": {
+          "from": "packages/ui/Chip.svelte",
+          "kind": "owned",
+          "sha256": "0eeead6ead5d23648f02d0545537dec59d12cad011b2f598d0f46e92054f0a6b"
+        },
+        "app/src/lib/components/Badge.svelte": {
+          "from": "packages/ui/Badge.svelte",
+          "kind": "owned",
+          "sha256": "95239d815d8555889ead4bf27b8a2d366292700ff1bc7527e497837f218446de"
+        },
+        "app/src/lib/components/Dot.svelte": {
+          "from": "packages/ui/Dot.svelte",
+          "kind": "owned",
+          "sha256": "f39a77d8872c7b6af9e879f3f666a1cdf61d3d580976938f88fb47849df17b55"
+        },
+        "app/src/lib/components/Check.svelte": {
+          "from": "packages/ui/Check.svelte",
+          "kind": "owned",
+          "sha256": "cb7573372e1e8179ddea74b0d4be08a168f76c3ad3861b9ab9feaee411db187d"
+        },
+        "app/src/lib/components/SearchField.svelte": {
+          "from": "packages/ui/SearchField.svelte",
+          "kind": "owned",
+          "sha256": "22f6aa57d5d6397d5b8adff15deea5590ae5728efc44b3bc7beb3097aa9a6cc7"
+        },
+        "app/src/lib/components/AppShell.svelte": {
+          "from": "packages/ui/AppShell.svelte",
+          "kind": "owned",
+          "sha256": "d3212cecee1daf116a842e14327c0d48bfdac93661021a1aacf20b7947b8bd5c"
+        },
+        "app/src/lib/components/Sidebar.svelte": {
+          "from": "packages/ui/Sidebar.svelte",
+          "kind": "owned",
+          "sha256": "f61320aabf3ad7a3f6a3bd354c5ec7665bb480ba59feb7b7fad6f486c84e5ad1"
+        },
+        "app/src/lib/components/TabBar.svelte": {
+          "from": "packages/ui/TabBar.svelte",
+          "kind": "owned",
+          "sha256": "c3146689d5b3d31d0d9dd44a0ab916a9305b1aae714a2103d424a0cf540cf8fc"
+        },
+        "app/src/lib/components/Panel.svelte": {
+          "from": "packages/ui/Panel.svelte",
+          "kind": "owned",
+          "sha256": "8fed7b5343da764bc093a5cf79f2197e1bcc3c8c12e61e92d2a0b34c8026c782"
+        },
+        "app/src/lib/components/Sheet.svelte": {
+          "from": "packages/ui/Sheet.svelte",
+          "kind": "owned",
+          "sha256": "c34412e549ee288b1b006e0ffdb78c10f921b91460615f014723fd6740cba989"
+        },
+        "app/src/lib/components/Confirm.svelte": {
+          "from": "packages/ui/Confirm.svelte",
+          "kind": "owned",
+          "sha256": "c082057d5167ec7d83cff008c38cea7c74350e9b5f3ddf8c70c0bce6f9c544f1"
+        },
+        "app/src/lib/components/Toasts.svelte": {
+          "from": "packages/ui/Toasts.svelte",
+          "kind": "owned",
+          "sha256": "c17ab2099a51281d0295ebe19fd907c049b3bb5805c2f6d3263d77d0548452b4"
+        },
+        "app/src/lib/components/EmptyState.svelte": {
+          "from": "packages/ui/EmptyState.svelte",
+          "kind": "owned",
+          "sha256": "0bca367ab59c27d1d7e7b63d6733fd2ff82b516c3349978cc6eaa9b9b6302338"
+        },
+        "app/src/lib/components/Table.svelte": {
+          "from": "packages/ui/Table.svelte",
+          "kind": "owned",
+          "sha256": "0de245d59ccc75eea791f652b832e211e3ddaac38c2d8905cbf00d504efe7fdf"
+        },
+        "app/src/lib/components/VirtualList.svelte": {
+          "from": "packages/ui/VirtualList.svelte",
+          "kind": "owned",
+          "sha256": "759c1cbaeb2d85742964abfb494bf7d335442d4212f8843aea2699ce09361e12"
+        },
+        "app/src/lib/components/ContextMenu.svelte": {
+          "from": "packages/ui/ContextMenu.svelte",
+          "kind": "owned",
+          "sha256": "38770a349011397db749e32c54bafaedcc3ff098816fe328222d37984ebe893e"
+        },
+        "app/src/lib/components/CommandPalette.svelte": {
+          "from": "packages/ui/CommandPalette.svelte",
+          "kind": "owned",
+          "sha256": "9e4b6accbc5b2b86431d2779f291f183bbf5c0eab33ef2a0139d7a1272f1ff97"
+        },
+        "app/src/lib/components/ShortcutsDialog.svelte": {
+          "from": "packages/ui/ShortcutsDialog.svelte",
+          "kind": "owned",
+          "sha256": "8054bff8b000837cc7e1618784f6a008ab2c96c802b8ef5074a41b45e3efcf2b"
+        },
+        "app/src/lib/components/Progress.svelte": {
+          "from": "packages/ui/Progress.svelte",
+          "kind": "owned",
+          "sha256": "a99ca5a5fe47b05f694f5f73b71c7ccd2a5ec86ab3e5876fc646068de3e2a6e5"
+        },
+        "app/src/lib/components/Skeleton.svelte": {
+          "from": "packages/ui/Skeleton.svelte",
+          "kind": "owned",
+          "sha256": "3440ee2f17a9d1467cc8c1d9ae5fac9a7893f65622e45b12efe19c09a6d48875"
+        },
+        "app/src/lib/components/Tooltip.svelte": {
+          "from": "packages/ui/Tooltip.svelte",
+          "kind": "owned",
+          "sha256": "23c1fe1d746679736b5fe5cdabeabeb9a2366170a64e67aa23496bb26a8dd450"
+        },
+        "app/src/lib/components/DropOverlay.svelte": {
+          "from": "packages/ui/DropOverlay.svelte",
+          "kind": "owned",
+          "sha256": "2098c95d512bf54538b956ebccd87388dfb665a8abbd72dcad73d2584b387870"
+        },
+        "app/src/lib/components/design-board.svelte": {
+          "from": "packages/ui/design-board.svelte",
+          "kind": "owned",
+          "sha256": "01c3def82d2d54bbde77e0b4e83c7633fef40badc1776012f226ee90cde84225"
+        },
+        "app/src/lib/kit/ui/ids.ts": {
+          "from": "packages/ui/ids.ts",
+          "kind": "library",
+          "sha256": "c647e8e45edbe5e2b59828ae9ecb6c56c0ab4c095619a841eccb795ca8a50b9a"
+        },
+        "app/src/lib/kit/ui/position.ts": {
+          "from": "packages/ui/position.ts",
+          "kind": "library",
+          "sha256": "486c1ba9f3cc5150ae060554dfde8dff5c48871c2ef1ed810c7fc941f39a684c"
+        },
+        "app/src/lib/kit/ui/focus.ts": {
+          "from": "packages/ui/focus.ts",
+          "kind": "library",
+          "sha256": "a35a9590deaf5ad9f96d4a296f2e616b7e399dc94641a0e312061b965bc6837b"
+        },
+        "app/src/lib/kit/ui/toasts.svelte.ts": {
+          "from": "packages/ui/toasts.svelte.ts",
+          "kind": "library",
+          "sha256": "6871ac3fa0d861d6034ca5fcce1a38fe8c012b312409264c8acf442db3aee0bb"
+        },
+        "app/src/lib/kit/ui/index.ts": {
+          "from": "packages/ui/index.ts",
+          "kind": "library",
+          "sha256": "2761cfe183e816f0c515233ee8a7b0ebf4ed9df37e593cef7c56185a04f1c8c0"
+        }
+      }
+    },
+    "kit-ipc": {
+      "version": "1.1.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "crates/kit-ipc/Cargo.toml": {
+          "from": "crates/kit-ipc/Cargo.toml",
+          "kind": "library",
+          "sha256": "e1328b8bbffe6aac9aa0d247a0251cc38c1bb5e3bb092baee743921be56062ea"
+        },
+        "crates/kit-ipc/src/lib.rs": {
+          "from": "crates/kit-ipc/src/lib.rs",
+          "kind": "library",
+          "sha256": "44cd9e673ac059be8e8231e4c7c2bda487ba5e7d5774876fb12079d3263b4afa"
+        },
+        "crates/kit-ipc/src/bridge.rs": {
+          "from": "crates/kit-ipc/src/bridge.rs",
+          "kind": "library",
+          "sha256": "19c03db17b9f0e86164dc2218b89cc6a3c1f6aa98f19248b79d2a5e22341aa3c"
+        }
+      }
+    },
+    "ipc": {
+      "version": "1.0.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/kit/ipc/client.ts": {
+          "from": "packages/ipc/src/client.ts",
+          "kind": "library",
+          "sha256": "83ff28a4b10d3791574a4e697ec5beffc0a4a2550115ca8f47f88040819b1422"
+        },
+        "app/src/lib/kit/ipc/browser.ts": {
+          "from": "packages/ipc/src/browser.ts",
+          "kind": "library",
+          "sha256": "3a6198ff59e281bd1722f1b3acd9d46d3f9f50bdd5bc8a4a7f7f8d978a1d406f"
+        },
+        "app/src/lib/kit/ipc/index.ts": {
+          "from": "packages/ipc/src/index.ts",
+          "kind": "library",
+          "sha256": "46c313aa412e9fb25a4762f9c1ced4605143a3c34172f9be787880e741c99141"
+        }
+      }
+    },
+    "themes": {
+      "version": "1.1.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "app/src/lib/kit/themes/core.ts": {
+          "from": "packages/themes/core.ts",
+          "kind": "library",
+          "sha256": "e401009cf7007152d3f86ffa3d90a7b46746ca17de60ae9c597923f8f905b03a"
+        },
+        "app/src/lib/kit/themes/tokens.ts": {
+          "from": "packages/themes/tokens.ts",
+          "kind": "library",
+          "sha256": "ea15bb8ffd1ebabc5c5cc50c472d9ba30484133a3599d0d2aaae31626f80aae8"
+        },
+        "app/src/lib/kit/themes/oklab.ts": {
+          "from": "packages/themes/oklab.ts",
+          "kind": "library",
+          "sha256": "50946ddc72cb48c04edfd107e2b3f53095c3400b026d661128b3bbab09056b87"
+        },
+        "app/src/lib/kit/themes/apply.svelte.ts": {
+          "from": "packages/themes/apply.svelte.ts",
+          "kind": "library",
+          "sha256": "8cb3c3ac64a0620e1dd5e0307f404ca7413b408a8c1f906e5365cfcfd4be501e"
+        },
+        "app/src/lib/kit/themes/node.ts": {
+          "from": "packages/themes/node.ts",
+          "kind": "library",
+          "sha256": "8359bcac8f1d38145c82913604c692d6e4aba57369b69cc313f73e42f99ddff8"
+        },
+        "app/src/lib/kit/themes/index.ts": {
+          "from": "packages/themes/index.ts",
+          "kind": "library",
+          "sha256": "2754f43fade11ae9bfac2626debee82c2822fee9c0ad2caf4e0107a8dd802911"
+        },
+        "app/src/lib/kit/themes/themes.js": {
+          "from": "packages/themes/themes.js",
+          "kind": "library",
+          "sha256": "a99b6c1329e2b9de8fe415cbd242c53a7419bd0adc487ba55d6a56fe56cd16e5"
+        }
+      }
+    },
+    "kit-themes": {
+      "version": "2.0.0",
+      "commit": "2c0df152b67c36fe8b72b101dd81e522cfd8862a",
+      "files": {
+        "crates/kit-themes/Cargo.toml": {
+          "from": "crates/kit-themes/Cargo.toml",
+          "kind": "library",
+          "sha256": "d5ad53d5104169979c77166bbe28fe5d401df3d0b015eeac6718c1bfc6183d73"
+        },
+        "crates/kit-themes/README.md": {
+          "from": "crates/kit-themes/README.md",
+          "kind": "library",
+          "sha256": "5babc6acb1bc34c5a16c38306f08fd85409cbe22993557d4ada6cfd8dc76f610"
+        },
+        "crates/kit-themes/src/lib.rs": {
+          "from": "crates/kit-themes/src/lib.rs",
+          "kind": "library",
+          "sha256": "e3522701efa3262bff3c56502798189691e76d28d313779ba92a5039eb6e2f15"
+        },
+        "crates/kit-themes/tests/conformance/README.md": {
+          "from": "crates/kit-themes/tests/conformance/README.md",
+          "kind": "library",
+          "sha256": "fe284a0c29eb43f059b0929423edfd73f32613abdb6c97721bd8bb0f9380737a"
+        },
+        "crates/kit-themes/tests/conformance/roles.json": {
+          "from": "crates/kit-themes/tests/conformance/roles.json",
+          "kind": "library",
+          "sha256": "5b783a6c0a60d7904e6942223909d3e0461cf153c40716fe351e6fd840af096a"
+        },
+        "crates/kit-themes/tests/conformance/defaults.json": {
+          "from": "crates/kit-themes/tests/conformance/defaults.json",
+          "kind": "library",
+          "sha256": "95e67ac68e5faefb745b8ea19351cea33bc29b317b41561238c1438a9e41799f"
+        },
+        "crates/kit-themes/tests/conformance/cases.json": {
+          "from": "crates/kit-themes/tests/conformance/cases.json",
+          "kind": "library",
+          "sha256": "d8ffef9dcbba2272d2d40bb6a5f605ff1ecb78971ff2b1fb58019cba5d477333"
+        },
+        "crates/kit-themes/tests/conformance/state/current.json": {
+          "from": "crates/kit-themes/tests/conformance/state/current.json",
+          "kind": "library",
+          "sha256": "33a42a2d8a66ffc0491574b36a2c3cc28ecbd6c78e2367be7ea71031301de772"
+        },
+        "crates/kit-themes/tests/conformance/schemes/day.json": {
+          "from": "crates/kit-themes/tests/conformance/schemes/day.json",
+          "kind": "library",
+          "sha256": "3ed39e1daaffe394dfff061a5eaa05cd6f46cff788cc059781fc97f506f37f1a"
+        },
+        "crates/kit-themes/tests/conformance/schemes/extra.json": {
+          "from": "crates/kit-themes/tests/conformance/schemes/extra.json",
+          "kind": "library",
+          "sha256": "9b7734c2b4fc12eede58d774f4032576ff56c999a4d1244756cd9706fa619843"
+        },
+        "crates/kit-themes/tests/conformance/schemes/masked.json": {
+          "from": "crates/kit-themes/tests/conformance/schemes/masked.json",
+          "kind": "library",
+          "sha256": "1ba27fc9edf10eafa9ae253163ca4837668b3329be21edcae33b7773905ad1df"
+        },
+        "crates/kit-themes/tests/conformance/schemes/night.json": {
+          "from": "crates/kit-themes/tests/conformance/schemes/night.json",
+          "kind": "library",
+          "sha256": "a4e2f5e370ef2830eb8fa5bbaa64e31103bcf293109bb0e1c26106989768157a"
+        },
+        "crates/kit-themes/tests/conformance/schemes/broken.json": {
+          "from": "crates/kit-themes/tests/conformance/schemes/broken.json",
+          "kind": "library",
+          "sha256": "8c8fa30291fdad17593d18f713364d499d2183650306867bb65a4d5da55d82c4"
+        }
+      }
+    }
+  },
+  "provides": [
+    "ts"
+  ]
+}

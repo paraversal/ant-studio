@@ -1,0 +1,38 @@
+{
+	"banned": [
+		"Inter",
+		"Roboto",
+		"Geist",
+		"Space Grotesk",
+		"DM Sans",
+		"Manrope",
+		"Plus Jakarta Sans",
+		"Satoshi",
+		"Outfit",
+		"IBM Plex Sans",
+		"IBM Plex Mono",
+		"JetBrains Mono"
+	],
+	"vetted": [
+		{
+			"family": "Bricolage Grotesque",
+			"package": "@fontsource-variable/bricolage-grotesque",
+			"variable": true
+		},
+		{
+			"family": "Familjen Grotesk",
+			"package": "@fontsource/familjen-grotesk",
+			"weights": [400, 600]
+		},
+		{
+			"family": "Figtree",
+			"package": "@fontsource/figtree",
+			"weights": [400, 600]
+		},
+		{
+			"family": "Atkinson Hyperlegible Next",
+			"package": "@fontsource-variable/atkinson-hyperlegible-next",
+			"variable": true
+		}
+	]
+}

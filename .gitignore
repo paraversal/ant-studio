@@ -1,0 +1,13 @@
+node_modules/
+bun.lockb
+target/
+build/
+.svelte-kit/
+.dev-data/
+ignore/
+.env
+.env.*
+*.fig
+*.dmg
+.DS_Store
+app/src-tauri/gen/
