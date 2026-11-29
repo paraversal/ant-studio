@@ -1,0 +1,144 @@
+/* App-owned token values. Replace these with the values from the app's design file.
+   The names and their jobs are in packages/tokens/src/contract.ts. */
+:root {
+	--color-bg: #f4efe3;
+	--color-bg-inset: #eae2d2;
+	--color-surface: #fffcf3;
+	--color-surface-raised: #fffcf3;
+	--color-border: #8a8271;
+	--color-selection: #d7e2ce;
+	--color-fg: #1e241d;
+	--color-fg-muted: #565d50;
+	--color-fg-subtle: #5f6659;
+	--color-accent: #2e5a40;
+	--color-on-accent: #fbf7ea;
+	--color-link: #2c5b8a;
+	--color-info: #2f6470;
+	--color-success: #3b6b45;
+	--color-warning: #9a5414;
+	--color-error: #9c3a2b;
+	--color-field: #fffdf7;
+	--color-series-1: #4f7fbf;
+	--color-series-2: #b06a2c;
+	--color-series-3: #4f8a5c;
+	--color-series-4: #8a5fa8;
+	--color-series-5: #b34d63;
+	--color-series-6: #2f7f8a;
+	--color-series-7: #7a6a2f;
+	--color-series-8: #6a6a6a;
+
+	--font-ui: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
+	--weight-regular: 400;
+	--weight-strong: 600;
+	--text-xs: 12px;
+	--text-sm: 14px;
+	--text-md: 16px;
+	--text-lg: 22px;
+	--text-xl: 32px;
+	--text-2xl: 48px;
+	--leading-tight: 1.2;
+	--leading-body: 1.5;
+
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 20px;
+	--space-6: 24px;
+	--space-8: 32px;
+	--space-10: 40px;
+	--space-12: 48px;
+	--space-16: 64px;
+
+	--radius-s: 4px;
+	--radius-m: 8px;
+	--radius-l: 12px;
+	--radius-field: 6px;
+	--radius-pill: 999px;
+	--line: 1px;
+	--focus-width: 2px;
+	--shadow-over-image: 0 1px 2px rgb(0 0 0 / 0.45);
+
+	--motion-instant: 90ms;
+	--motion-quick: 160ms;
+	--motion-normal: 240ms;
+	--motion-slow: 480ms;
+	--ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+	--ease-in: cubic-bezier(0.5, 0, 0.8, 0.3);
+	--spring-soft: linear(0, 0.22 6%, 0.64 14%, 0.93 22%, 1.04 32%, 1.05 40%, 1.01 55%, 1 70%, 1);
+	--spring-bouncy: linear(
+		0,
+		0.26 5%,
+		0.82 12%,
+		1.14 20%,
+		1.18 26%,
+		0.96 38%,
+		1.04 50%,
+		0.99 62%,
+		1.01 75%,
+		1
+	);
+
+	--color-rule: color-mix(in oklch, var(--color-border) 42%, var(--color-bg));
+	--sidebar-width: 196px;
+	--panel-width: 360px;
+	--content-padding: 32px;
+}
+
+:root[data-appearance='dark'] {
+	--color-bg: #151517;
+	--color-bg-inset: #0e0e10;
+	--color-surface: #1e1e21;
+	--color-surface-raised: #27272b;
+	--color-border: #707076;
+	--color-selection: #342419;
+	--color-fg: #f2efe9;
+	--color-fg-muted: #b5b4b0;
+	--color-fg-subtle: #92918e;
+	--color-accent: #f08238;
+	--color-on-accent: #140c06;
+	--color-link: #85b8f5;
+	--color-info: #72bed6;
+	--color-success: #6cc48e;
+	--color-warning: #eab54c;
+	--color-error: #ef746a;
+	--color-field: #121214;
+	--color-series-1: #7aa8ff;
+	--color-series-2: #f09a52;
+	--color-series-3: #6cc48e;
+	--color-series-4: #c4a0e0;
+	--color-series-5: #ef8fa3;
+	--color-series-6: #72c7cf;
+	--color-series-7: #d6c36a;
+	--color-series-8: #a0a0a4;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root:not([data-appearance='light']) {
+		--color-bg: #151517;
+		--color-bg-inset: #0e0e10;
+		--color-surface: #1e1e21;
+		--color-surface-raised: #27272b;
+		--color-border: #707076;
+		--color-selection: #342419;
+		--color-fg: #f2efe9;
+		--color-fg-muted: #b5b4b0;
+		--color-fg-subtle: #92918e;
+		--color-accent: #f08238;
+		--color-on-accent: #140c06;
+		--color-link: #85b8f5;
+		--color-info: #72bed6;
+		--color-success: #6cc48e;
+		--color-warning: #eab54c;
+		--color-error: #ef746a;
+		--color-field: #121214;
+		--color-series-1: #7aa8ff;
+		--color-series-2: #f09a52;
+		--color-series-3: #6cc48e;
+		--color-series-4: #c4a0e0;
+		--color-series-5: #ef8fa3;
+		--color-series-6: #72c7cf;
+		--color-series-7: #d6c36a;
+		--color-series-8: #a0a0a4;
+	}
+}
