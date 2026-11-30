@@ -20,8 +20,9 @@
 	import { showToast } from '$kit/ui/toasts.svelte.ts';
 	import { isEditableTarget } from '$kit/desktop/shortcuts.ts';
 	import { api } from '#lib/ipc/api';
-	import { errorText } from '#lib/state.svelte';
-	import type { EdgeDto, GraphDto, StatusDto } from '#lib/ipc/bindings';
+	import { errorText, setPaletteProject } from '#lib/state.svelte';
+	import type { EdgeDto, EventDto, GraphDto, StatusDto } from '#lib/ipc/bindings';
+	import { auditStamp, auditTooltip } from '#lib/graph/time';
 	import { reloadDecision } from '#lib/graph/live';
 	import { layoutGraph } from '#lib/graph/layout';
 	import {
@@ -87,6 +88,9 @@
 	let pending = $state<Pending | null>(null);
 	let switchOpen = $state(false);
 	let shortcutsOpen = $state(false);
+	let recentOpen = $state(false);
+	let projectHistory = $state<EventDto[]>([]);
+	let nodeHistory = $state<EventDto[]>([]);
 	let ignore = false;
 	beforeNavigate((nav) => {
 		if (!dirty || nav.to?.url.pathname === page.url.pathname) return;
@@ -175,14 +179,77 @@
 			if (version != null && reloadDecision(graph.version, version, dirty) === 'ignore') return;
 			void externalChange();
 		};
+		const onNewNode = (): void => requestNew();
+		const onOpenKinds = (): void => requestKinds();
 		window.addEventListener('ant:data-changed', external);
+		window.addEventListener('ant:new-node', onNewNode);
+		window.addEventListener('ant:open-kinds', onOpenKinds);
 		const keyboard = (event: KeyboardEvent): void => onKeydown(event);
 		window.addEventListener('keydown', keyboard, { capture: true });
 		return () => {
+			setPaletteProject(null);
 			window.removeEventListener('ant:data-changed', external);
+			window.removeEventListener('ant:new-node', onNewNode);
+			window.removeEventListener('ant:open-kinds', onOpenKinds);
 			window.removeEventListener('keydown', keyboard, { capture: true });
 		};
 	});
+
+	$effect(() => {
+		setPaletteProject(graph);
+	});
+
+	$effect(() => {
+		if (!graph || panel !== 'node' || mode !== 'edit' || !selectedKey) {
+			nodeHistory = [];
+			return;
+		}
+		const targetSlug = slug;
+		const targetKey = selectedKey;
+		void graph.version;
+		void api
+			.nodeEvents(targetSlug, targetKey, 5)
+			.then((events) => {
+				if (slug === targetSlug && selectedKey === targetKey) nodeHistory = events;
+			})
+			.catch(() => {
+				if (slug === targetSlug && selectedKey === targetKey) nodeHistory = [];
+			});
+	});
+
+	$effect(() => {
+		if (!recentOpen || !graph) return;
+		const targetSlug = slug;
+		void graph.version;
+		void loadProjectHistory(targetSlug);
+	});
+
+	$effect(() => {
+		const requested = page.url.searchParams.get('node');
+		if (!requested || !graph || requested === selectedKey) return;
+		if (graph.nodes.some((node) => node.key === requested)) {
+			openNode(requested, false);
+		} else {
+			void handleStaleNode(requested);
+		}
+	});
+
+	async function loadProjectHistory(targetSlug: string): Promise<void> {
+		try {
+			const events = await api.events(targetSlug, 20);
+			if (slug === targetSlug) projectHistory = events;
+		} catch {
+			if (slug === targetSlug) projectHistory = [];
+		}
+	}
+
+	async function handleStaleNode(key: string): Promise<void> {
+		showToast(`Node "${key}" was not found`, { tone: 'problem' });
+		const url = new URL(page.url.href);
+		url.searchParams.delete('node');
+		await goto(url.pathname + url.search, { replaceState: true });
+		await loadGraph(false);
+	}
 
 	async function loadGraph(initial: boolean): Promise<void> {
 		if (!slug) return;
@@ -215,8 +282,12 @@
 			const requestedLayout = params.get('layout');
 			if (requestedLayout === 'free' || requestedLayout === 'flow') layoutMode = requestedLayout;
 			const requestedNode = params.get('node');
-			if (requestedNode && next.nodes.some((node) => node.key === requestedNode)) {
-				openNode(requestedNode, false);
+			if (requestedNode) {
+				if (next.nodes.some((node) => node.key === requestedNode)) {
+					openNode(requestedNode, false);
+				} else {
+					void handleStaleNode(requestedNode);
+				}
 			}
 			fitToken += 1;
 		} else if (!dirty && panel === 'node' && mode === 'edit' && selectedKey) {
@@ -840,9 +911,10 @@
 			return;
 		}
 		if (mod && event.key === '0') {
+			if (view !== 'graph') return;
 			event.preventDefault();
 			event.stopPropagation();
-			if (view === 'graph') fitToken += 1;
+			fitToken += 1;
 			return;
 		}
 		if (mod && event.key.toLowerCase() === 'f') {
@@ -948,6 +1020,14 @@
 				onchange={setView}
 			/>
 			<div class="actions">
+				<Button
+					onclick={() => {
+						recentOpen = true;
+						void loadProjectHistory(slug);
+					}}
+				>
+					Recent
+				</Button>
 				<Button onclick={requestKinds} shortcut="e">Kinds</Button>
 				{#if graph.nodes.length > 1}<Button
 						onclick={() => (linkMode ? cancelLink() : startLink())}
@@ -1164,6 +1244,7 @@
 				{dirty}
 				prerequisites={cascade?.direct ?? []}
 				ancestors={cascade?.path ?? []}
+				history={nodeHistory}
 				{mode}
 				busy={nodeBusy}
 				error={nodeError}
@@ -1229,6 +1310,23 @@
 			<Button variant="primary" busy={linkBusy} onclick={() => void confirmLink()}>Add link</Button>
 		</div>
 	</div>
+</Sheet>
+
+<Sheet bind:open={recentOpen} title="Recent changes" onclose={() => (recentOpen = false)}>
+	{#if projectHistory.length === 0}
+		<p class="muted">No events recorded yet.</p>
+	{:else}
+		<ul class="project-history">
+			{#each projectHistory as event (event.id)}
+				<li class="project-history-row">
+					<span class="project-history-summary">{event.summary}</span>
+					<span class="project-history-meta" title={auditTooltip(event.at)}>
+						{event.actor} · {event.action} · {auditStamp(event.at)}
+					</span>
+				</li>
+			{/each}
+		</ul>
+	{/if}
 </Sheet>
 
 <ShortcutsDialog bind:open={shortcutsOpen} groups={shortcutsOpen ? shortcutGroups : []} />
@@ -1409,6 +1507,43 @@
 
 	.row-title strong {
 		font-weight: var(--weight-strong);
+		overflow-wrap: anywhere;
+	}
+
+	.project-history {
+		display: flex;
+		flex-direction: column;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.project-history-row {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding: var(--space-2) 0;
+		border-bottom: var(--line) solid var(--color-rule);
+		font-size: var(--text-sm);
+	}
+
+	.project-history-row:last-child {
+		border-bottom: none;
+	}
+
+	.project-history-summary {
+		overflow-wrap: anywhere;
+	}
+
+	.project-history-meta {
+		color: var(--color-fg-muted);
+		font-size: var(--text-xs);
+	}
+
+	.muted {
+		margin: 0;
+		color: var(--color-fg-muted);
+		font-size: var(--text-sm);
 	}
 
 	.key {

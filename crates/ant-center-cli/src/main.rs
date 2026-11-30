@@ -5,12 +5,14 @@
 //! `ant schema --json` and `--json`; people get short readable output.
 
 use std::fs;
-use std::io::Read;
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use ant_center_core::{EdgeStyle, Status, Tone, default_edge_kinds, default_node_kinds, validate_slug};
+use ant_center_core::{
+    EdgeStyle, Status, Tone, default_edge_kinds, default_node_kinds, slugify, validate_slug,
+};
 use ant_center_platform::SystemClock;
 use ant_center_service::{NodeFilter, NodePatch, Service, StatusDto};
 use clap::{Args, Parser, Subcommand};
@@ -157,6 +159,14 @@ enum ProjectCommand {
         slug: Option<String>,
         #[arg(long)]
         yes: bool,
+    },
+    /// Discover repo folders under a directory and add confirmed ones.
+    Discover {
+        dir: PathBuf,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long = "pick")]
+        picks: Vec<String>,
     },
 }
 
@@ -368,7 +378,7 @@ fn run(cli: Cli) -> Result<Value, AppError> {
     let actor = cli.actor.as_str();
     match command {
         Command::Init(args) => init(&service, &data_dir, args, actor),
-        Command::Project(args) => project(&service, &cli.project, args, actor),
+        Command::Project(args) => project(&service, &cli.project, args, actor, cli.json),
         Command::Kind(args) => kind(&service, &cli.project, args, actor),
         Command::EdgeKind(args) => edge_kind(&service, &cli.project, args, actor),
         Command::Node(args) => node(&service, &cli.project, args, actor),
@@ -449,6 +459,7 @@ fn project(
     explicit: &Option<String>,
     args: ProjectArgs,
     actor: &str,
+    json_mode: bool,
 ) -> Result<Value, AppError> {
     match args.command {
         ProjectCommand::List { include_archived } => Ok(json!(service.projects(include_archived)?)),
@@ -521,6 +532,39 @@ fn project(
             };
             service.delete_project(&slug, yes, actor)?;
             Ok(json!({ "deleted": slug }))
+        }
+        ProjectCommand::Discover { dir, yes, picks } => {
+            let candidates = service.discover_projects(dir.to_string_lossy().as_ref())?;
+            if !yes && picks.is_empty() && (json_mode || !io::stdin().is_terminal()) {
+                return Ok(json!({ "candidates": candidates, "created": [] }));
+            }
+            let mut created = Vec::new();
+            for candidate in &candidates {
+                let confirmed = if !picks.is_empty() {
+                    picks.iter().any(|pick| pick == &candidate.slug)
+                } else if yes {
+                    true
+                } else {
+                    eprint!(
+                        "Add {} ({}, {})? [y/N] ",
+                        candidate.name, candidate.marker, candidate.path
+                    );
+                    io::stderr().flush().map_err(AppError::internal)?;
+                    let mut answer = String::new();
+                    io::stdin().read_line(&mut answer).map_err(AppError::internal)?;
+                    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+                };
+                if confirmed {
+                    created.push(service.create_project(
+                        &candidate.slug,
+                        &candidate.name,
+                        Some(&candidate.path),
+                        "",
+                        actor,
+                    )?);
+                }
+            }
+            Ok(json!({ "candidates": candidates, "created": created }))
         }
     }
 }
@@ -874,35 +918,6 @@ fn status_json(status: &Status) -> Value {
         "label": status.label,
         "tone": match status.tone { Tone::Neutral => "neutral", Tone::Active => "active", Tone::Warning => "warning", Tone::Danger => "danger", Tone::Done => "done" },
     })
-}
-
-fn slugify(value: &str) -> String {
-    let mut out = String::new();
-    let mut hyphen = false;
-    for character in value.chars() {
-        let character = character.to_ascii_lowercase();
-        if character.is_ascii_alphanumeric() {
-            if hyphen && !out.is_empty() {
-                out.push('-');
-            }
-            hyphen = false;
-            out.push(character);
-        } else {
-            hyphen = true;
-        }
-    }
-    let out = out.trim_matches('-');
-    if out.is_empty() {
-        "project".to_string()
-    } else if out
-        .chars()
-        .next()
-        .is_some_and(|character| character.is_ascii_digit())
-    {
-        format!("p-{out}")
-    } else {
-        out.chars().take(40).collect()
-    }
 }
 
 fn title_from_slug(slug: &str) -> String {

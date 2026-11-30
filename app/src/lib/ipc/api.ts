@@ -13,6 +13,7 @@ export const api = {
 		unwrap(commands.projectsArchive(slug, archived)),
 	deleteProject: (slug: string, confirmed: boolean) =>
 		unwrap(commands.projectsDelete(slug, confirmed)),
+	discoverProjects: (dir: string) => unwrap(commands.projectsDiscover(dir)),
 	graph: (slug: string) => unwrap(commands.graphGet(slug)),
 	nodes: (
 		slug: string,
@@ -82,6 +83,8 @@ export const api = {
 		unwrap(commands.edgeRemove(project, from, to, kind)),
 	attention: (slug: string | null = null) => unwrap(commands.attentionList(slug)),
 	events: (slug: string | null = null, limit = 20) => unwrap(commands.eventsRecent(slug, limit)),
+	nodeEvents: (slug: string, key: string, limit = 5) =>
+		unwrap(commands.nodeEvents(slug, key, limit)),
 	dbVersion: () => unwrap(commands.dbVersion()),
 	settingsGet: () => unwrap(commands.settingsGet()),
 	settingsSet: (settings: SettingsDto) => unwrap(commands.settingsSet(settings)),

@@ -7,7 +7,7 @@
 	import { reduced } from '$kit/motion/mode.svelte.ts';
 	import Panel from './Panel.svelte';
 	import Select from './Select.svelte';
-	import type { EdgeDto, GraphDto } from '#lib/ipc/bindings';
+	import type { EdgeDto, EventDto, GraphDto } from '#lib/ipc/bindings';
 	import {
 		edgeCount,
 		edgeKindOf,
@@ -20,6 +20,7 @@
 		uniqueNodeKey,
 		type NodeDraft
 	} from '#lib/graph/model';
+	import { auditStamp, auditTooltip } from '#lib/graph/time';
 
 	let {
 		graph,
@@ -30,6 +31,7 @@
 		dirty = false,
 		prerequisites = [],
 		ancestors = [],
+		history = [],
 		openToken = 0,
 		stampToken = 0,
 		onclose,
@@ -47,6 +49,7 @@
 		dirty?: boolean;
 		prerequisites?: string[];
 		ancestors?: string[];
+		history?: EventDto[];
 		openToken?: number;
 		stampToken?: number;
 		onclose: () => void;
@@ -333,6 +336,23 @@
 					</div>
 				</form>{/if}
 		</section>
+		<section class="history" aria-label="Last changes">
+			<h3>Last changes</h3>
+			{#if history.length === 0}
+				<p class="muted">No changes recorded</p>
+			{:else}
+				<ul class="history-list">
+					{#each history.slice(0, 5) as event (event.id)}
+						<li class="history-row">
+							<span class="history-summary">{event.summary}</span>
+							<span class="history-meta" title={auditTooltip(event.at)}>
+								{event.actor} · {event.action} · {auditStamp(event.at)}
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+		</section>
 	{/if}
 
 	{#if error && error !== 'A title is required'}<p class="form-error" role="alert">{error}</p>{/if}
@@ -465,12 +485,45 @@
 		font-size: var(--text-xs);
 	}
 
-	.edges {
+	.edges,
+	.history {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
 		padding-top: var(--space-3);
 		border-top: var(--line) solid var(--color-rule);
+	}
+
+	.history-list {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.history-row {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding-bottom: var(--space-2);
+		border-bottom: var(--line) solid var(--color-rule);
+		font-size: var(--text-xs);
+	}
+
+	.history-row:last-child {
+		padding-bottom: 0;
+		border-bottom: none;
+	}
+
+	.history-summary {
+		color: var(--color-fg);
+		overflow-wrap: anywhere;
+	}
+
+	.history-meta {
+		color: var(--color-fg-muted);
 	}
 
 	.muted {

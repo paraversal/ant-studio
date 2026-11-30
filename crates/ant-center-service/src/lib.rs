@@ -1,14 +1,14 @@
 #![allow(clippy::too_many_arguments)]
 //! Use cases for Ant Studio: projects, kinds, nodes, edges, graphs and history.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ant_center_core::{
     CoreError, EdgeStyle, NodeKey, Slug, Status, Tone, default_edge_kinds, default_node_kinds,
-    validate_body, validate_coordinates, validate_kind, validate_status, validate_title,
+    slugify, validate_body, validate_coordinates, validate_kind, validate_status, validate_title,
 };
 use ant_center_platform::Clock;
 use ant_center_store::{NewNode, NewProject, Store, StoreError};
@@ -72,7 +72,17 @@ pub struct ProjectDto {
     pub archived_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
+    pub last_event_at: Option<i64>,
     pub counts: ProjectCountsDto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredProjectDto {
+    pub slug: String,
+    pub name: String,
+    pub path: String,
+    pub marker: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -156,6 +166,7 @@ pub struct EventDto {
     pub at: i64,
     pub actor: String,
     pub project_slug: String,
+    pub project_name: String,
     pub entity: String,
     pub entity_id: i64,
     pub action: String,
@@ -998,25 +1009,32 @@ impl Service {
             if project.archived_at.is_some() {
                 continue;
             }
-            let graph = self.graph(&project.slug)?;
-            for node in &graph.nodes {
-                let Some(kind) = graph.kinds.iter().find(|kind| kind.slug == node.kind_slug) else {
+            let kinds = self.store.list_kinds(project.id).map_err(store_error)?;
+            let kind_by_id: HashMap<i64, &ant_center_core::NodeKind> =
+                kinds.iter().map(|kind| (kind.id, kind)).collect();
+            let node_rows = self
+                .store
+                .node_status_rows(project.id)
+                .map_err(store_error)?;
+            for node in node_rows {
+                let Some(kind) = kind_by_id.get(&node.kind_id).copied() else {
                     continue;
                 };
                 let Some(status) = kind.statuses.iter().find(|status| status.id == node.status)
                 else {
                     continue;
                 };
-                if status.tone == "warning" || status.tone == "danger" {
+                if status.tone == Tone::Warning || status.tone == Tone::Danger {
+                    let tone = tone_name(status.tone).to_string();
                     rows.push(AttentionDto {
                         project_slug: project.slug.clone(),
                         project_name: project.name.clone(),
-                        key: node.key.clone(),
-                        title: node.title.clone(),
-                        kind_slug: node.kind_slug.clone(),
-                        status: node.status.clone(),
+                        key: node.key,
+                        title: node.title,
+                        kind_slug: kind.slug.clone(),
+                        status: node.status,
                         status_label: status.label.clone(),
-                        tone: status.tone.clone(),
+                        tone,
                         reason: status.label.clone(),
                     });
                 }
@@ -1040,9 +1058,9 @@ impl Service {
         limit: i64,
     ) -> Result<Vec<EventDto>, AppError> {
         let projects = self.store.list_projects().map_err(store_error)?;
-        let by_id: HashMap<i64, String> = projects
+        let by_id: HashMap<i64, (String, String)> = projects
             .into_iter()
-            .map(|project| (project.id, project.slug))
+            .map(|project| (project.id, (project.slug, project.name)))
             .collect();
         let project_id = match project_slug {
             Some(slug) => Some(self.load_project(slug)?.id),
@@ -1054,17 +1072,112 @@ impl Service {
             .map_err(store_error)?;
         Ok(events
             .into_iter()
+            .map(|event| {
+                let (project_slug, project_name) = by_id
+                    .get(&event.project_id)
+                    .cloned()
+                    .unwrap_or_default();
+                EventDto {
+                    id: event.id,
+                    at: event.at,
+                    actor: event.actor,
+                    project_slug,
+                    project_name,
+                    entity: event.entity,
+                    entity_id: event.entity_id,
+                    action: event.action,
+                    summary: event.summary,
+                }
+            })
+            .collect())
+    }
+
+    pub fn node_events(
+        &self,
+        project_slug: &str,
+        key: &str,
+        limit: i64,
+    ) -> Result<Vec<EventDto>, AppError> {
+        let project = self.load_project(project_slug)?;
+        let key = NodeKey::parse(key).map_err(core_error)?;
+        let node = self
+            .store
+            .node_by_key(project.id, key.as_str())
+            .map_err(store_error)?
+            .ok_or_else(|| not_found(format!("node {:?} was not found", key.as_str())))?;
+        let events = self
+            .store
+            .node_events(project.id, node.id, limit.clamp(1, 50))
+            .map_err(store_error)?;
+        Ok(events
+            .into_iter()
             .map(|event| EventDto {
                 id: event.id,
                 at: event.at,
                 actor: event.actor,
-                project_slug: by_id.get(&event.project_id).cloned().unwrap_or_default(),
+                project_slug: project.slug.clone(),
+                project_name: project.name.clone(),
                 entity: event.entity,
                 entity_id: event.entity_id,
                 action: event.action,
                 summary: event.summary,
             })
             .collect())
+    }
+
+    /// Find immediate subdirectories that contain a repo marker and do not already belong to a project.
+    pub fn discover_projects(&self, dir: &str) -> Result<Vec<DiscoveredProjectDto>, AppError> {
+        let root_text = dir.trim();
+        if root_text.is_empty() {
+            return Err(validation("a folder path is required"));
+        }
+        let root = Path::new(root_text);
+        if !root.is_dir() {
+            return Err(not_found(format!("folder {:?} was not found", root_text)));
+        }
+        let existing = self.store.list_projects().map_err(store_error)?;
+        let mut known_paths = HashSet::new();
+        let mut used_slugs = HashSet::new();
+        for project in &existing {
+            used_slugs.insert(project.slug.clone());
+            if let Some(path) = &project.path {
+                known_paths.insert(PathBuf::from(path));
+                if let Ok(canon) = fs::canonicalize(path) {
+                    known_paths.insert(canon);
+                }
+            }
+        }
+        let entries = fs::read_dir(root).map_err(AppError::internal)?;
+        let mut candidates = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(AppError::internal)?;
+            let child = entry.path();
+            if !child.is_dir() {
+                continue;
+            }
+            let Some(folder_name) = child.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if folder_name.starts_with('.') {
+                continue;
+            }
+            let Some(marker) = repo_marker(&child) else {
+                continue;
+            };
+            let canonical = fs::canonicalize(&child).unwrap_or_else(|_| child.clone());
+            if known_paths.contains(&child) || known_paths.contains(&canonical) {
+                continue;
+            }
+            let slug = unique_slug(&slugify(folder_name), &mut used_slugs);
+            candidates.push(DiscoveredProjectDto {
+                slug,
+                name: folder_name.to_string(),
+                path: canonical.to_string_lossy().into_owned(),
+                marker: marker.to_string(),
+            });
+        }
+        candidates.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+        Ok(candidates)
     }
 
     pub fn doctor(&self) -> Result<DoctorDto, AppError> {
@@ -1163,14 +1276,15 @@ impl Service {
 
     fn project_dto(&self, project: ant_center_core::Project) -> Result<ProjectDto, AppError> {
         let kinds = self.store.list_kinds(project.id).map_err(store_error)?;
-        let nodes = self.store.list_nodes(project.id).map_err(store_error)?;
-        let edges = self.store.list_edges(project.id).map_err(store_error)?;
-        let tone_by_kind_status: HashMap<(i64, &str), &str> = kinds
+        let nodes = self.store.node_status_rows(project.id).map_err(store_error)?;
+        let edge_count = self.store.count_edges(project.id).map_err(store_error)?;
+        let last_event_at = self.store.latest_event_at(project.id).map_err(store_error)?;
+        let tone_by_kind_status: HashMap<(i64, &str), Tone> = kinds
             .iter()
             .flat_map(|kind| {
                 kind.statuses
                     .iter()
-                    .map(move |status| ((kind.id, status.id.as_str()), tone_name(status.tone)))
+                    .map(move |status| ((kind.id, status.id.as_str()), status.tone))
             })
             .collect();
         let mut active = 0;
@@ -1178,12 +1292,11 @@ impl Service {
         for node in &nodes {
             let tone = tone_by_kind_status
                 .get(&(node.kind_id, node.status.as_str()))
-                .copied()
-                .unwrap_or("");
-            if tone == "active" {
+                .copied();
+            if tone == Some(Tone::Active) {
                 active += 1;
             }
-            if tone == "warning" || tone == "danger" {
+            if tone == Some(Tone::Warning) || tone == Some(Tone::Danger) {
                 attention += 1;
             }
         }
@@ -1196,10 +1309,11 @@ impl Service {
             archived_at: project.archived_at,
             created_at: project.created_at,
             updated_at: project.updated_at,
+            last_event_at,
             counts: ProjectCountsDto {
                 kinds: kinds.len() as i64,
                 nodes: nodes.len() as i64,
-                edges: edges.len() as i64,
+                edges: edge_count,
                 active,
                 attention,
             },
@@ -1514,6 +1628,10 @@ pub fn dispatch(
             service.delete_project(slug, confirmed, args_str(args, "actor").unwrap_or("app"))?;
             Ok(json!(null))
         }
+        "projects_discover" => {
+            let dir = args_str(args, "dir").unwrap_or("");
+            Ok(json!(service.discover_projects(dir)?))
+        }
         "graph_get" => {
             let slug = args_str(args, "slug").unwrap_or("");
             Ok(json!(service.graph(slug)?))
@@ -1680,6 +1798,15 @@ pub fn dispatch(
                 .unwrap_or(20);
             Ok(json!(service.events(args_str(args, "slug"), limit)?))
         }
+        "node_events" => {
+            let slug = args_str(args, "slug").unwrap_or("");
+            let key = args_str(args, "key").unwrap_or("");
+            let limit = args
+                .get("limit")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(5);
+            Ok(json!(service.node_events(slug, key, limit)?))
+        }
         "db_version" => Ok(json!(service.db_version()?)),
         "settings_get" => Ok(json!(service.get_settings()?)),
         "settings_set" => {
@@ -1731,6 +1858,7 @@ pub const COMMANDS: &[&str] = &[
     "projects_update",
     "projects_archive",
     "projects_delete",
+    "projects_discover",
     "graph_get",
     "nodes_list",
     "node_get",
@@ -1751,12 +1879,38 @@ pub const COMMANDS: &[&str] = &[
     "edge_remove",
     "attention_list",
     "events_recent",
+    "node_events",
     "db_version",
     "settings_get",
     "settings_set",
     "themes_list",
     "themes_apply_all",
 ];
+
+fn repo_marker(dir: &Path) -> Option<&'static str> {
+    for marker in ["package.json", "Cargo.toml", "pyproject.toml", ".git"] {
+        if dir.join(marker).exists() {
+            return Some(marker);
+        }
+    }
+    None
+}
+
+fn unique_slug(base: &str, used: &mut HashSet<String>) -> String {
+    if used.insert(base.to_string()) {
+        return base.to_string();
+    }
+    for n in 2..=999 {
+        let suffix = format!("-{n}");
+        let max_len = 40usize.saturating_sub(suffix.len());
+        let prefix: String = base.chars().take(max_len).collect();
+        let candidate = format!("{}{}", prefix.trim_end_matches('-'), suffix);
+        if used.insert(candidate.clone()) {
+            return candidate;
+        }
+    }
+    base.to_string()
+}
 
 #[cfg(test)]
 mod tests {
@@ -1985,6 +2139,7 @@ mod tests {
     #[test]
     fn a_forgotten_public_type_is_still_used() {
         let row = ProjectStatusRow {
+            kind_id: 1,
             key: "a".to_string(),
             title: "A".to_string(),
             status: "done".to_string(),
@@ -1993,5 +2148,61 @@ mod tests {
         assert_eq!(row.status, "done");
         let _defaults: Vec<DefaultKind> = default_node_kinds();
         let _edges: Vec<DefaultEdgeKind> = default_edge_kinds();
+    }
+
+    #[test]
+    fn node_events_and_discover_work() {
+        let (dir, service) = service();
+        let workspace = dir.path().join("workspace");
+        let alpha = workspace.join("Alpha App");
+        let beta = workspace.join("beta");
+        let empty_dir = workspace.join("notes");
+        fs::create_dir_all(&alpha).unwrap();
+        fs::create_dir_all(&beta).unwrap();
+        fs::create_dir_all(&empty_dir).unwrap();
+        fs::write(alpha.join("package.json"), "{}").unwrap();
+        fs::write(beta.join("Cargo.toml"), "[package]").unwrap();
+
+        let candidates = service.discover_projects(workspace.to_str().unwrap()).unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].slug, "alpha-app");
+        assert_eq!(candidates[0].marker, "package.json");
+        assert_eq!(candidates[1].slug, "beta");
+
+        let created = service
+            .create_project(
+                &candidates[0].slug,
+                &candidates[0].name,
+                Some(&candidates[0].path),
+                "",
+                "app",
+            )
+            .unwrap();
+        assert!(created.last_event_at.is_some());
+
+        let remaining = service.discover_projects(workspace.to_str().unwrap()).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].slug, "beta");
+
+        service
+            .node_set(
+                &created.slug,
+                "v1",
+                &NodePatch {
+                    kind: Some("milestone".to_string()),
+                    title: Some("v1".to_string()),
+                    ..NodePatch::default()
+                },
+                "cli",
+            )
+            .unwrap();
+        service
+            .set_node_status(&created.slug, "v1", "active", "agent:test")
+            .unwrap();
+        let history = service.node_events(&created.slug, "v1", 5).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].actor, "agent:test");
+        assert_eq!(history[0].action, "status");
+        assert_eq!(history[1].summary, "created milestone v1");
     }
 }

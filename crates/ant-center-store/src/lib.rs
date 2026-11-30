@@ -57,6 +57,7 @@ pub struct NewNode {
 
 #[derive(Debug, Clone)]
 pub struct ProjectStatusRow {
+    pub kind_id: i64,
     pub key: String,
     pub title: String,
     pub status: String,
@@ -526,15 +527,16 @@ impl Store {
     pub fn node_status_rows(&self, project_id: i64) -> Result<Vec<ProjectStatusRow>, StoreError> {
         let connection = self.connection.lock().map_err(|_| StoreError::Lock)?;
         let mut statement = connection.prepare(
-            "SELECT key, title, status, updated_at FROM nodes
+            "SELECT kind_id, key, title, status, updated_at FROM nodes
              WHERE project_id = ?1 ORDER BY key COLLATE NOCASE",
         )?;
         let rows = statement.query_map([project_id], |row| {
             Ok(ProjectStatusRow {
-                key: row.get(0)?,
-                title: row.get(1)?,
-                status: row.get(2)?,
-                updated_at: row.get(3)?,
+                kind_id: row.get(0)?,
+                key: row.get(1)?,
+                title: row.get(2)?,
+                status: row.get(3)?,
+                updated_at: row.get(4)?,
             })
         })?;
         collect(rows)
@@ -572,6 +574,7 @@ impl Store {
             ],
         )?;
         let id = transaction.last_insert_rowid();
+        let kind_slug = kind_by_id(&transaction, new.kind_id)?.slug;
         record(
             &transaction,
             now,
@@ -580,7 +583,7 @@ impl Store {
             "node",
             id,
             "created",
-            format!("created node {}", new.key),
+            format!("created {kind_slug} {}", new.key),
         )?;
         transaction.commit()?;
         Ok(Node {
@@ -782,6 +785,9 @@ impl Store {
             (transaction.last_insert_rowid(), true)
         };
         let edge = edge_by_id(&transaction, id)?;
+        let from_key = node_by_id(&transaction, edge.from_node_id)?.key;
+        let to_key = node_by_id(&transaction, edge.to_node_id)?.key;
+        let edge_kind = edge_kind_by_id(&transaction, edge.kind_id)?.slug;
         record(
             &transaction,
             now,
@@ -791,10 +797,8 @@ impl Store {
             id,
             if created { "created" } else { "updated" },
             format!(
-                "{} edge {} -> {}",
-                if created { "created" } else { "updated" },
-                edge.from_node_id,
-                edge.to_node_id
+                "{} {from_key} {edge_kind} {to_key}",
+                if created { "linked" } else { "updated link" }
             ),
         )?;
         transaction.commit()?;
@@ -805,6 +809,9 @@ impl Store {
         let mut connection = self.connection.lock().map_err(|_| StoreError::Lock)?;
         let transaction = connection.transaction()?;
         let edge = edge_by_id(&transaction, id)?;
+        let from_key = node_by_id(&transaction, edge.from_node_id)?.key;
+        let to_key = node_by_id(&transaction, edge.to_node_id)?.key;
+        let edge_kind = edge_kind_by_id(&transaction, edge.kind_id)?.slug;
         record(
             &transaction,
             now,
@@ -813,7 +820,7 @@ impl Store {
             "edge",
             id,
             "deleted",
-            format!("deleted edge {} -> {}", edge.from_node_id, edge.to_node_id),
+            format!("unlinked {from_key} {edge_kind} {to_key}"),
         )?;
         transaction.execute("DELETE FROM edges WHERE id = ?1", [id])?;
         transaction.commit()?;
@@ -844,6 +851,23 @@ impl Store {
                 collect(rows)
             }
         }
+    }
+
+    pub fn node_events(
+        &self,
+        project_id: i64,
+        node_id: i64,
+        limit: i64,
+    ) -> Result<Vec<Event>, StoreError> {
+        let connection = self.connection.lock().map_err(|_| StoreError::Lock)?;
+        let mut statement = connection.prepare(
+            "SELECT id, at, actor, project_id, entity, entity_id, action, summary
+             FROM events
+             WHERE project_id = ?1 AND entity = 'node' AND entity_id = ?2
+             ORDER BY at DESC, id DESC LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![project_id, node_id, limit], event_row)?;
+        collect(rows)
     }
 
     pub fn latest_event_at(&self, project_id: i64) -> Result<Option<i64>, StoreError> {
@@ -915,6 +939,15 @@ impl Store {
         let connection = self.connection.lock().map_err(|_| StoreError::Lock)?;
         Ok(connection.query_row(
             "SELECT COUNT(*) FROM nodes WHERE project_id = ?1",
+            [project_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn count_edges(&self, project_id: i64) -> Result<i64, StoreError> {
+        let connection = self.connection.lock().map_err(|_| StoreError::Lock)?;
+        Ok(connection.query_row(
+            "SELECT COUNT(*) FROM edges WHERE project_id = ?1",
             [project_id],
             |row| row.get(0),
         )?)

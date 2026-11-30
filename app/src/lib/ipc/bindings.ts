@@ -12,6 +12,7 @@ export const commands = {
 	projectsUpdate: (slug: string, name: string, path: string | null, description: string) => typedError<ProjectDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("projects_update", { slug, name, path, description })),
 	projectsArchive: (slug: string, archived: boolean) => typedError<ProjectDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("projects_archive", { slug, archived })),
 	projectsDelete: (slug: string, confirmed: boolean) => typedError<null, AppError_Serialize>(__TAURI_INVOKE("projects_delete", { slug, confirmed })),
+	projectsDiscover: (dir: string) => typedError<DiscoveredProjectDto[], AppError_Serialize>(__TAURI_INVOKE("projects_discover", { dir })),
 	graphGet: (slug: string) => typedError<GraphDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("graph_get", { slug })),
 	nodesList: (slug: string, kind: string | null, status: string | null, attention: boolean | null) => typedError<NodeDto_Serialize[], AppError_Serialize>(__TAURI_INVOKE("nodes_list", { slug, kind, status, attention })),
 	nodeGet: (slug: string, key: string) => typedError<NodeDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("node_get", { slug, key })),
@@ -32,6 +33,7 @@ export const commands = {
 	edgeRemove: (project: string, from: string, to: string, kind: string) => typedError<GraphDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("edge_remove", { project, from, to, kind })),
 	attentionList: (slug: string | null) => typedError<AttentionDto[], AppError_Serialize>(__TAURI_INVOKE("attention_list", { slug })),
 	eventsRecent: (slug: string | null, limit: number | null) => typedError<EventDto[], AppError_Serialize>(__TAURI_INVOKE("events_recent", { slug, limit })),
+	nodeEvents: (slug: string, key: string, limit: number | null) => typedError<EventDto[], AppError_Serialize>(__TAURI_INVOKE("node_events", { slug, key, limit })),
 	dbVersion: () => typedError<number, AppError_Serialize>(__TAURI_INVOKE("db_version")),
 	settingsGet: () => typedError<SettingsDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("settings_get")),
 	settingsSet: (settings: SettingsDto_Deserialize) => typedError<SettingsDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("settings_set", { settings })),
@@ -75,6 +77,13 @@ export type AttentionDto = {
 	reason: string,
 };
 
+export type DiscoveredProjectDto = {
+	slug: string,
+	name: string,
+	path: string,
+	marker: string,
+};
+
 export type EdgeDto = {
 	id: number,
 	kindId: number,
@@ -101,6 +110,7 @@ export type EventDto = {
 	at: number,
 	actor: string,
 	projectSlug: string,
+	projectName: string,
 	entity: string,
 	entityId: number,
 	action: string,
@@ -190,6 +200,7 @@ export type ProjectDto_Deserialize = {
 	archivedAt?: number | null,
 	createdAt: number,
 	updatedAt: number,
+	lastEventAt?: number | null,
 	counts: ProjectCountsDto,
 };
 
@@ -202,6 +213,7 @@ export type ProjectDto_Serialize = {
 	archivedAt: number | null,
 	createdAt: number,
 	updatedAt: number,
+	lastEventAt: number | null,
 	counts: ProjectCountsDto,
 };
 

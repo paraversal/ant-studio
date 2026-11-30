@@ -2,8 +2,8 @@
 //! Thin command wrappers over the service. The bridge table must list the same names.
 
 use ant_center_service::{
-    core_statuses, AttentionDto, EdgeKindDto, EventDto, GraphDto, KindDto, NodeDto, NodeFilter,
-    NodePatch, NodePositionDto, ProjectDto, SettingsDto, StatusDto,
+    core_statuses, AttentionDto, DiscoveredProjectDto, EdgeKindDto, EventDto, GraphDto, KindDto,
+    NodeDto, NodeFilter, NodePatch, NodePositionDto, ProjectDto, SettingsDto, StatusDto,
 };
 use kit_ipc::AppError;
 use kit_themes::ThemeIndex;
@@ -72,6 +72,15 @@ pub fn projects_delete(
     confirmed: bool,
 ) -> Result<(), AppError> {
     state.service()?.delete_project(&slug, confirmed, "app")
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn projects_discover(
+    state: State<'_, AppState>,
+    dir: String,
+) -> Result<Vec<DiscoveredProjectDto>, AppError> {
+    state.service()?.discover_projects(&dir)
 }
 
 #[tauri::command]
@@ -381,6 +390,19 @@ pub fn events_recent(
 
 #[tauri::command]
 #[specta::specta]
+pub fn node_events(
+    state: State<'_, AppState>,
+    slug: String,
+    key: String,
+    limit: Option<i64>,
+) -> Result<Vec<EventDto>, AppError> {
+    state
+        .service()?
+        .node_events(&slug, &key, limit.unwrap_or(5))
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn db_version(state: State<'_, AppState>) -> Result<i64, AppError> {
     state.service()?.db_version()
 }
@@ -426,6 +448,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             projects_update,
             projects_archive,
             projects_delete,
+            projects_discover,
             graph_get,
             nodes_list,
             node_get,
@@ -446,6 +469,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             edge_remove,
             attention_list,
             events_recent,
+            node_events,
             db_version,
             settings_get,
             settings_set,

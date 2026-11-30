@@ -22,7 +22,7 @@
 	import ShortcutsDialog from '$components/ShortcutsDialog.svelte';
 	import { shortcuts } from '#lib/shortcuts';
 	import { api } from '#lib/ipc/api';
-	import { settings } from '#lib/state.svelte';
+	import { paletteContext, settings } from '#lib/state.svelte';
 	import { applyCurrent, followThemes, loadThemes, themeState } from '#lib/theme.svelte';
 	import type { ProjectDto } from '#lib/ipc/bindings';
 
@@ -34,29 +34,67 @@
 
 	if (dev && !isTauri()) installBrowserBridge();
 
-	const commands = [
-		{
-			id: 'projects',
-			label: 'Go to projects',
-			group: 'Go',
-
-			run: () => void goto('/')
-		},
-		{
-			id: 'settings',
-			label: 'Open settings',
-			group: 'Go',
-
-			run: () => void goto('/settings')
-		},
-		{
-			id: 'add',
-			label: 'Add a project',
-			group: 'Actions',
-			shortcut: 'mod+n',
-			run: addFromPalette
-		}
-	];
+	const commands = $derived.by(() => {
+		const list = [
+			...projects.map((project) => ({
+				id: `project:${project.slug}`,
+				label: `Project · ${project.name}`,
+				group: 'Projects',
+				keywords: [project.slug, project.path ?? ''],
+				run: () => void goto(`/p/${project.slug}`)
+			})),
+			...(paletteContext.projectSlug
+				? paletteContext.nodes.map((node) => ({
+						id: `node:${paletteContext.projectSlug}:${node.key}`,
+						label: `Node · ${node.title} · ${node.kindLabel}`,
+						group: paletteContext.projectName ?? 'Nodes',
+						keywords: [node.key, node.kindLabel],
+						run: () =>
+							void goto(`/p/${paletteContext.projectSlug}?node=${encodeURIComponent(node.key)}`)
+					}))
+				: []),
+			{
+				id: 'projects',
+				label: 'Go to all projects',
+				group: 'Go',
+				shortcut: 'mod+1',
+				run: () => void goto('/')
+			},
+			{
+				id: 'settings',
+				label: 'Open settings',
+				group: 'Go',
+				shortcut: 'mod+2',
+				run: () => void goto('/settings')
+			},
+			{
+				id: 'add',
+				label: 'New project',
+				group: 'Actions',
+				shortcut: 'mod+n',
+				run: addFromPalette
+			},
+			...(paletteContext.projectSlug
+				? [
+						{
+							id: 'new-node',
+							label: 'New node',
+							group: 'Actions',
+							shortcut: 'n',
+							run: () => window.dispatchEvent(new Event('ant:new-node'))
+						},
+						{
+							id: 'kinds',
+							label: 'Edit kinds',
+							group: 'Actions',
+							shortcut: 'e',
+							run: () => window.dispatchEvent(new Event('ant:open-kinds'))
+						}
+					]
+				: [])
+		];
+		return list;
+	});
 
 	const bindings: Binding[] = [
 		{

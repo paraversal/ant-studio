@@ -263,6 +263,43 @@ pub fn validate_node_key(raw: &str) -> Result<String, CoreError> {
     })
 }
 
+/// Normalize arbitrary text into a valid project slug or node key (1-40 lowercase chars).
+pub fn slugify(value: &str) -> String {
+    let mut out = String::new();
+    let mut hyphen = false;
+    for character in value.chars() {
+        let character = character.to_ascii_lowercase();
+        if character.is_ascii_alphanumeric() {
+            if hyphen && !out.is_empty() {
+                out.push('-');
+            }
+            hyphen = false;
+            out.push(character);
+        } else {
+            hyphen = true;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    let candidate = if trimmed.is_empty() {
+        "project".to_string()
+    } else if trimmed
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_digit())
+    {
+        format!("p-{trimmed}")
+    } else {
+        trimmed.to_string()
+    };
+    let clipped: String = candidate.chars().take(40).collect();
+    let final_slug = clipped.trim_end_matches('-');
+    if final_slug.is_empty() {
+        "project".to_string()
+    } else {
+        final_slug.to_string()
+    }
+}
+
 pub fn validate_title(raw: &str) -> Result<String, CoreError> {
     let title = raw.trim();
     if title.is_empty() {
