@@ -43,8 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
-    if: ${{ inputs.macos_only != true || matrix.os == 'macos-15' }}
+        os: ${{ fromJSON(inputs.macos_only == true && '["macos-15"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -89,15 +88,11 @@ jobs:
         run: git diff --exit-code
 
   bundle:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'build-all')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            platform: macos
-          - os: ubuntu-24.04
-            platform: linux
-    if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'build-all')) && (inputs.macos_only != true || matrix.platform == 'macos') }}
+        include: ${{ fromJSON(inputs.macos_only == true && '[{"os":"macos-15","platform":"macos"}]' || '[{"os":"macos-15","platform":"macos"},{"os":"ubuntu-24.04","platform":"linux"}]') }}
     runs-on: ${{ matrix.os }}
     env:
       APPIMAGE_EXTRACT_AND_RUN: '1'
