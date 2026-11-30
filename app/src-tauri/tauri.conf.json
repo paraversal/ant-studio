@@ -18,7 +18,10 @@
 				"height": 800,
 				"minWidth": 1024,
 				"minHeight": 700,
-				"resizable": true
+				"resizable": true,
+				"titleBarStyle": "Overlay",
+				"hiddenTitle": true,
+				"trafficLightPosition": { "x": 16, "y": 18 }
 			}
 		],
 		"security": {
@@ -27,7 +30,10 @@
 	},
 	"bundle": {
 		"active": true,
-		"targets": ["app", "dmg"],
+		"targets": "all",
+		"category": "DeveloperTool",
+		"shortDescription": "A local development center for one person's apps",
+		"license": "GPL-3.0-only",
 		"icon": [
 			"icons/32x32.png",
 			"icons/128x128.png",

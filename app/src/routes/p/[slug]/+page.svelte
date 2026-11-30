@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Button from '$components/Button.svelte';
@@ -18,7 +18,7 @@
 	import Confirm from '$components/Confirm.svelte';
 	import Dot from '$components/Dot.svelte';
 	import { showToast } from '$kit/ui/toasts.svelte.ts';
-	import { isEditableTarget } from '$kit/desktop/shortcuts.ts';
+	import { detectPlatform, formatShortcut, isEditableTarget } from '$kit/desktop/shortcuts.ts';
 	import { api } from '#lib/ipc/api';
 	import { errorText, setPaletteProject } from '#lib/state.svelte';
 	import type { EdgeDto, EventDto, GraphDto, StatusDto } from '#lib/ipc/bindings';
@@ -92,11 +92,25 @@
 	let projectHistory = $state<EventDto[]>([]);
 	let nodeHistory = $state<EventDto[]>([]);
 	let ignore = false;
+	let activeSave: Promise<boolean> | null = null;
 	beforeNavigate((nav) => {
 		if (!dirty || nav.to?.url.pathname === page.url.pathname) return;
 		nav.cancel();
 		if (nav.willUnload || !nav.to) return;
-		pending = { kind: 'navigate', url: nav.to.url };
+		const targetUrl = nav.to.url;
+		if (mode === 'edit' && draft?.title.trim()) {
+			void flushNodeSave().then((ok) => {
+				if (ok || !dirty) {
+					closeNow(false);
+					void goto(targetUrl);
+				} else {
+					pending = { kind: 'navigate', url: targetUrl };
+					switchOpen = true;
+				}
+			});
+			return;
+		}
+		pending = { kind: 'navigate', url: targetUrl };
 		switchOpen = true;
 	});
 
@@ -226,7 +240,8 @@
 
 	$effect(() => {
 		const requested = page.url.searchParams.get('node');
-		if (!requested || !graph || requested === selectedKey) return;
+		const currentSelected = untrack(() => selectedKey);
+		if (!requested || !graph || requested === currentSelected) return;
 		if (graph.nodes.some((node) => node.key === requested)) {
 			openNode(requested, false);
 		} else {
@@ -412,6 +427,13 @@
 		syncUrl();
 	}
 
+	function blurFocusedNode(): void {
+		const active = document.activeElement;
+		if (active instanceof HTMLElement && active.closest('[data-node-key]')) {
+			active.blur();
+		}
+	}
+
 	function closeNow(updateUrl = true): void {
 		const key = selectedKey ?? lastSelected;
 		panel = null;
@@ -419,7 +441,34 @@
 		draft = null;
 		nodeError = null;
 		if (updateUrl) syncUrl();
-		if (key) focusNode(key);
+		if (view === 'graph') blurFocusedNode();
+		else if (key) focusNode(key);
+	}
+
+	function deselectFromCanvas(): void {
+		if (panel === 'node') {
+			requestClose();
+		} else if (selectedKey) {
+			selectedKey = null;
+			syncUrl();
+			blurFocusedNode();
+		}
+	}
+
+	async function leaveEditPanel(nextAction: () => void, fallbackPending: Pending): Promise<void> {
+		if (panel === 'node' && mode === 'edit' && dirty && draft?.title.trim()) {
+			const ok = await flushNodeSave();
+			if (ok || !dirty) {
+				nextAction();
+				return;
+			}
+		}
+		if (panel === 'node' && dirty) {
+			pending = fallbackPending;
+			switchOpen = true;
+			return;
+		}
+		nextAction();
 	}
 
 	function requestSelect(key: string): void {
@@ -427,17 +476,17 @@
 			pickLink(key);
 			return;
 		}
-		if (dirty && selectedKey === key) {
-			document.getElementById('panel-title')?.focus();
+		if (selectedKey === key && panel === 'node' && mode === 'edit') {
+			void flushNodeSave();
 			return;
 		}
-		if (panel === 'node' && dirty) {
-			pending = { kind: 'select', key };
-			switchOpen = true;
-			return;
-		}
-		if (panel === 'kinds') panel = null;
-		openNode(key);
+		void leaveEditPanel(
+			() => {
+				if (panel === 'kinds') panel = null;
+				openNode(key);
+			},
+			{ kind: 'select', key }
+		);
 	}
 
 	function startLink(): void {
@@ -496,30 +545,15 @@
 			if (lastSelected) focusNode(lastSelected);
 			return;
 		}
-		if (panel === 'node' && dirty) {
-			pending = { kind: 'close' };
-			switchOpen = true;
-			return;
-		}
-		closeNow();
+		void leaveEditPanel(() => closeNow(), { kind: 'close' });
 	}
 
 	function requestNew(): void {
-		if (panel === 'node' && dirty) {
-			pending = { kind: 'new' };
-			switchOpen = true;
-			return;
-		}
-		openCreateNow();
+		void leaveEditPanel(() => openCreateNow(), { kind: 'new' });
 	}
 
 	function requestKinds(): void {
-		if (panel === 'node' && dirty) {
-			pending = { kind: 'kinds' };
-			switchOpen = true;
-			return;
-		}
-		openKindsNow();
+		void leaveEditPanel(() => openKindsNow(), { kind: 'kinds' });
 	}
 
 	function resolvePending(): void {
@@ -542,59 +576,102 @@
 	}
 
 	function focusNode(key: string): void {
+		if (view === 'graph') return;
 		void tick().then(() => {
 			const safe = CSS.escape(key);
-			const target =
-				document.querySelector<HTMLElement>(`[data-node-key="${safe}"]`) ??
-				document.querySelector<HTMLElement>(`[data-row-key="${safe}"]`);
+			const target = document.querySelector<HTMLElement>(`[data-row-key="${safe}"]`);
 			target?.focus();
 		});
 	}
 
-	async function saveNode(): Promise<void> {
-		if (!graph || !draft || nodeBusy || (mode === 'edit' && !dirty)) return;
+	async function saveNode(silent = false): Promise<boolean> {
+		if (activeSave) {
+			await activeSave;
+		}
+		const run = performSave(silent);
+		activeSave = run;
+		try {
+			return await run;
+		} finally {
+			if (activeSave === run) activeSave = null;
+		}
+	}
+
+	async function flushNodeSave(): Promise<boolean> {
+		if (activeSave) {
+			const ok = await activeSave;
+			if (!ok && dirty) return false;
+		}
+		if (panel === 'node' && mode === 'edit' && dirty) {
+			return saveNode(true);
+		}
+		return true;
+	}
+
+	async function performSave(silent: boolean): Promise<boolean> {
+		if (!graph || !draft || (mode === 'edit' && !dirty)) return true;
 		if (!draft.title.trim()) {
-			nodeError = 'A title is required';
-			return;
+			if (!silent) nodeError = 'A title is required';
+			return false;
 		}
 		nodeBusy = true;
 		nodeError = null;
 		const savingKey = draft.key;
 		const wasCreate = mode === 'create';
 		const title = draft.title.trim();
-		draft.title = title;
+		const body = draft.body;
+		const kind = draft.kind;
+		const status = draft.status;
+		const snapSig = JSON.stringify([kind, status, title, body]);
 		const current = wasCreate ? null : graph.nodes.find((node) => node.key === savingKey);
 		try {
 			const next = await api.setNode(
 				slug,
 				savingKey,
-				draft.kind,
+				kind,
 				title,
-				draft.body,
-				draft.status,
+				body,
+				status,
 				current?.x ?? draft.x,
 				current?.y ?? draft.y
 			);
 			const saved = next.nodes.find((node) => node.key === savingKey);
 			graph = next;
-			selectedKey = savingKey;
-			lastSelected = savingKey;
-			mode = 'edit';
-			if (saved) {
-				draft = draftFrom(saved);
-				baseline = signature(draft);
-				if (toneOf(next, saved) === 'done' && (!current || toneOf(next, current) !== 'done'))
-					stampToken += 1;
-			} else {
-				baseline = signature(draft);
+			if (wasCreate || selectedKey === savingKey) {
+				selectedKey = savingKey;
+				lastSelected = savingKey;
+				mode = 'edit';
 			}
-			panel = 'node';
+			if (draft && draft.key === savingKey) {
+				baseline = saved ? signature(draftFrom(saved)) : snapSig;
+				if (
+					saved &&
+					toneOf(next, saved) === 'done' &&
+					(!current || toneOf(next, current) !== 'done')
+				) {
+					stampToken += 1;
+				}
+				const currentTrimmedSig = JSON.stringify([
+					draft.kind,
+					draft.status,
+					draft.title.trim(),
+					draft.body
+				]);
+				if (saved && (wasCreate || (!silent && currentTrimmedSig === snapSig))) {
+					draft = draftFrom(saved);
+				}
+			}
+			if (wasCreate) panel = 'node';
 			announce();
 			if (wasCreate) fitToken += 1;
-			showToast(wasCreate ? 'Node added' : 'Node saved', { tone: 'done' });
-			syncUrl();
+			if (!silent) {
+				showToast(wasCreate ? 'Node added' : 'Node saved', { tone: 'done' });
+			}
+			if (wasCreate) syncUrl();
+			return true;
 		} catch (cause) {
 			nodeError = errorText(cause);
+			return false;
 		} finally {
 			nodeBusy = false;
 		}
@@ -956,6 +1033,7 @@
 			else if (selectedKey) {
 				selectedKey = null;
 				syncUrl();
+				if (view === 'graph') blurFocusedNode();
 			}
 			return;
 		}
@@ -978,36 +1056,42 @@
 		}
 	}
 
-	const shortcutGroups = $derived([
-		{
-			scope: 'Global',
-			rows: [
-				{ keys: '⌘K', label: 'Command palette' },
-				{ keys: '⌘/', label: 'Keyboard' }
-			]
-		},
-		{
-			scope: 'Graph',
-			rows: [
-				{ keys: 'N', label: 'New node' },
-				{ keys: 'L', label: 'Link nodes' },
-				{ keys: 'E', label: 'Kinds' },
-				{ keys: '⌘F / /', label: 'Search' },
-				{ keys: '⌘1 / ⌘2', label: 'Graph / List' },
-				...(view === 'graph' ? [{ keys: '⌘0', label: 'Fit' }] : []),
-				{ keys: '⌘S / ⌘↵', label: 'Save the panel' },
-				{ keys: 'Esc', label: 'Close the panel' },
-				{ keys: '?', label: 'Shortcuts' }
-			]
-		}
-	]);
+	const shortcutGroups = $derived.by(() => {
+		const plat = detectPlatform();
+		const key = (spec: string): string => formatShortcut(spec, plat);
+		return [
+			{
+				scope: 'Global',
+				rows: [
+					{ keys: key('mod+k'), label: 'Command palette' },
+					{ keys: key('mod+/'), label: 'Keyboard' }
+				]
+			},
+			{
+				scope: 'Graph',
+				rows: [
+					{ keys: 'N', label: 'New node' },
+					{ keys: 'L', label: 'Link nodes' },
+					{ keys: 'E', label: 'Kinds' },
+					{ keys: `${key('mod+f')} / /`, label: 'Search' },
+					{ keys: `${key('mod+1')} / ${key('mod+2')}`, label: 'Graph / List' },
+					...(view === 'graph' ? [{ keys: key('mod+0'), label: 'Fit' }] : []),
+					{ keys: `${key('mod+s')} / ${key('mod+enter')}`, label: 'Save the panel' },
+					{ keys: 'Esc', label: 'Close the panel' },
+					{ keys: '?', label: 'Shortcuts' }
+				]
+			}
+		];
+	});
 </script>
 
 <div class="workspace">
-	<header class="head">
-		<div class="identity">
-			<h1>{project?.name ?? slug}</h1>
-			{#if project?.path}<span class="path" title={project.path}>{project.path}</span>{/if}
+	<header class="head" data-tauri-drag-region>
+		<div class="identity" data-tauri-drag-region>
+			<h1 data-tauri-drag-region>{project?.name ?? slug}</h1>
+			{#if project?.path}<span class="path" title={project.path} data-tauri-drag-region>
+					{project.path}
+				</span>{/if}
 		</div>
 		{#if graph}
 			<Segmented
@@ -1106,10 +1190,13 @@
 					{pathKeys}
 					{visible}
 					unlinked={cascade?.unlinked ?? []}
+					unlinkedY={cascade?.unlinkedY ?? 0}
+					freeLayout={layoutMode === 'free'}
 					{fitToken}
 					{linkMode}
 					{linkSource}
 					onselect={requestSelect}
+					ondeselect={deselectFromCanvas}
 					onopen={requestSelect}
 					onmove={(key, x, y) => void moveNode(key, x, y)}
 					onmovegroup={(moves) => void moveGroup(moves)}
@@ -1251,7 +1338,8 @@
 				{openToken}
 				{stampToken}
 				onclose={requestClose}
-				onsave={() => void saveNode()}
+				onsave={() => void saveNode(false)}
+				onautosave={() => saveNode(true)}
 				ondelete={() => void deleteNode()}
 				onlink={linkNode}
 				onunlink={(edge) => void unlinkNode(edge)}

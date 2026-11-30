@@ -81,6 +81,6 @@ tools/export-bindings/       writes the Specta bindings
 
 ## Tracking work in Ant Studio
 
-- Read [`skills/ant/SKILL.md`](skills/ant/SKILL.md) when updating a repository's graph.
+- Read [`skills/ant/SKILL.md`](skills/ant/SKILL.md) and automatically keep this repository's graph updated when planning, implementing, finishing phases/steps, or reviewing code/UI.
 - Run `ant --agent-help` and `ant schema --json` before writing; run `ant init` in the repo root.
-- Pass `--actor agent:<name>` and `--json`, use existing project kinds when they fit, upsert nodes via `ant node set`, and report created/updated keys.
+- Pass `--actor agent:<name>` and `--json`, use existing project kinds when they fit, upsert planned/active nodes via `ant node set`, update statuses via `ant node status` as steps finish, log confirmed review findings, and report created/updated keys.

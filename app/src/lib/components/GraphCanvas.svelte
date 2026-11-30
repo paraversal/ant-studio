@@ -5,6 +5,7 @@
 	import type { GraphDto, NodeDto } from '#lib/ipc/bindings';
 	import type { PaneLayout, Positions, Size } from '#lib/graph/layout';
 	import { NODE_HEIGHT, NODE_WIDTH, bounds, nodeSize, paneBounds } from '#lib/graph/layout';
+	import { routeEdge } from '#lib/graph/edges';
 	import { edgeKindOf, kindLabel, stateToneOf, statusLabel } from '#lib/graph/model';
 
 	let {
@@ -15,10 +16,13 @@
 		pathKeys = [],
 		visible,
 		unlinked = [],
+		unlinkedY = 0,
+		freeLayout = false,
 		linkMode = false,
 		linkSource = null,
 		fitToken = 0,
 		onselect,
+		ondeselect,
 		onopen,
 		onmove,
 		onmovegroup,
@@ -31,10 +35,13 @@
 		pathKeys?: string[];
 		visible: Set<string>;
 		unlinked?: string[];
+		unlinkedY?: number;
+		freeLayout?: boolean;
 		linkMode?: boolean;
 		linkSource?: string | null;
 		fitToken?: number;
 		onselect: (key: string) => void;
+		ondeselect?: () => void;
 		onopen: (key: string) => void;
 		layoutControls?: Snippet;
 		onmove: (key: string, x: number, y: number) => void;
@@ -47,7 +54,18 @@
 	let container: HTMLDivElement;
 	let scale = $state(1);
 	let offset = $state({ x: 0, y: 0 });
-	let pan = $state<{ id: number; x: number; y: number; ox: number; oy: number } | null>(null);
+	let needsFit = false;
+	let skipExternalPan = false;
+	let lastCanvasPick: string | null = null;
+	let prevSelectedKey: string | null = null;
+	let pan = $state<{
+		id: number;
+		x: number;
+		y: number;
+		ox: number;
+		oy: number;
+		moved: boolean;
+	} | null>(null);
 	let drag = $state<{
 		keys: Set<string>;
 		id: number;
@@ -153,6 +171,24 @@
 	);
 
 	const loose = $derived(unlinked.filter((key) => visible.has(key)));
+	const unlinkedLabelPos = $derived.by(() => {
+		if (loose.length === 0) return null;
+		const pts = loose
+			.map((key) => positions[key])
+			.filter((pt): pt is { x: number; y: number } => Boolean(pt));
+		if (pts.length === 0) return null;
+		const belowThreshold = freeLayout ? pts.filter((pt) => pt.y >= unlinkedY - 28) : pts;
+		const source = belowThreshold.length > 0 ? belowThreshold : pts;
+		return {
+			x: Math.min(...source.map((pt) => pt.x)),
+			y: Math.min(...source.map((pt) => pt.y)) - 28
+		};
+	});
+
+	const edgeStroke = $derived(Math.min(2.6, Math.max(1, 1 / Math.max(0.3, scale))));
+	const edgeHighlightStroke = $derived(Math.min(4.2, Math.max(2, 2 / Math.max(0.35, scale))));
+	const markerSize = $derived(Math.min(12, Math.max(8, 8 / Math.max(0.45, scale))));
+	const markerHighlightSize = $derived(Math.min(13, Math.max(9, 9 / Math.max(0.45, scale))));
 
 	function boxOf(node: NodeDto): { x: number; y: number; width: number; height: number } {
 		const pane = activePanes.get(node.key);
@@ -162,30 +198,67 @@
 		return { x: at.x, y: at.y, width: size.width, height: size.height };
 	}
 
-	function center(node: NodeDto): { x: number; y: number } {
-		const box = boxOf(node);
-		return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-	}
+	type EdgeRoute = {
+		edge: (typeof edges)[number];
+		d: string;
+		midX: number;
+		midY: number;
+		dashed: boolean;
+		highlighted: boolean;
+		label: string;
+	};
 
-	function anchor(node: NodeDto, toward: { x: number; y: number }): { x: number; y: number } {
-		const box = boxOf(node);
-		const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-		const dx = toward.x - at.x;
-		const dy = toward.y - at.y;
-		const length = Math.hypot(dx, dy) || 1;
-		const ux = dx / length;
-		const uy = dy / length;
-		const halfW = box.width / 2 + 2;
-		const halfH = box.height / 2 + 2;
-		const t = Math.min(
-			Math.abs(ux) < 0.0001 ? Infinity : halfW / Math.abs(ux),
-			Math.abs(uy) < 0.0001 ? Infinity : halfH / Math.abs(uy)
-		);
-		return { x: at.x + ux * t, y: at.y + uy * t };
-	}
+	const edgeRoutes = $derived.by((): EdgeRoute[] => {
+		const pairCounts = new Map<string, number>();
+		const pairSeen = new Map<string, number>();
+		for (const edge of edges) {
+			const sig =
+				edge.fromKey < edge.toKey
+					? `${edge.fromKey}\0${edge.toKey}`
+					: `${edge.toKey}\0${edge.fromKey}`;
+			pairCounts.set(sig, (pairCounts.get(sig) ?? 0) + 1);
+		}
+		const routes: EdgeRoute[] = [];
+		for (const edge of edges) {
+			const from = nodeLookup.get(edge.fromKey);
+			const to = nodeLookup.get(edge.toKey);
+			if (!from || !to) continue;
+			const sig =
+				edge.fromKey < edge.toKey
+					? `${edge.fromKey}\0${edge.toKey}`
+					: `${edge.toKey}\0${edge.fromKey}`;
+			const total = pairCounts.get(sig) ?? 1;
+			const idx = pairSeen.get(sig) ?? 0;
+			pairSeen.set(sig, idx + 1);
+			const parallelOffset = total > 1 ? (idx - (total - 1) / 2) * 24 : 0;
+
+			const curve = routeEdge(boxOf(from), boxOf(to), parallelOffset);
+			const dashed = edgeKindOf(graph, edge.kindSlug)?.style === 'dashed';
+			const highlighted =
+				(!dashed && pathSet.size > 0 && pathSet.has(edge.fromKey) && pathSet.has(edge.toKey)) ||
+				(selectedKey !== null && (edge.fromKey === selectedKey || edge.toKey === selectedKey));
+			routes.push({
+				edge,
+				d: curve.d,
+				midX: curve.midX,
+				midY: curve.midY,
+				dashed,
+				highlighted,
+				label: edgeKindOf(graph, edge.kindSlug)?.label ?? edge.kindSlug
+			});
+		}
+		return routes;
+	});
+
+	const highlightedRoutes = $derived(edgeRoutes.filter((route) => route.highlighted));
 
 	function fit(): void {
-		if (!container) return;
+		if (!container || container.clientWidth === 0 || container.clientHeight === 0) {
+			needsFit = true;
+			return;
+		}
+		needsFit = false;
+		skipExternalPan = false;
 		const visiblePositions: Positions = {};
 		const visibleSizes: Record<string, Size> = {};
 		for (const node of visibleCards) {
@@ -196,6 +269,10 @@
 		const visiblePanes: Record<string, PaneLayout> = {};
 		for (const [key, pane] of activePanes) visiblePanes[key] = pane;
 		const box = bounds(visiblePositions, visibleSizes, visiblePanes);
+		if (unlinkedLabelPos && unlinkedLabelPos.y < box.y) {
+			box.height += box.y - unlinkedLabelPos.y;
+			box.y = unlinkedLabelPos.y;
+		}
 		const width = Math.max(1, container.clientWidth - 96);
 		const height = Math.max(1, container.clientHeight - 96);
 		const next = Math.min(
@@ -212,6 +289,48 @@
 		};
 	}
 
+	function ensureNodeInView(key: string, centerIfOffscreen = false): void {
+		if (!container) return;
+		const node = nodeLookup.get(key);
+		if (!node) return;
+		const box = boxOf(node);
+		const pad = 24;
+		const left = offset.x + box.x * scale;
+		const right = offset.x + (box.x + box.width) * scale;
+		const top = offset.y + box.y * scale;
+		const bottom = offset.y + (box.y + box.height) * scale;
+		if (
+			centerIfOffscreen &&
+			(right < pad ||
+				left > container.clientWidth - pad ||
+				bottom < pad ||
+				top > container.clientHeight - pad)
+		) {
+			offset = {
+				x: container.clientWidth / 2 - (box.x + box.width / 2) * scale,
+				y: container.clientHeight / 2 - (box.y + box.height / 2) * scale
+			};
+			return;
+		}
+		let dx = 0;
+		let dy = 0;
+		if (right > container.clientWidth - pad) {
+			dx = container.clientWidth - pad - right;
+			if (left >= pad && left + dx < pad) dx = pad - left;
+		} else if (left < pad) {
+			dx = pad - left;
+		}
+		if (bottom > container.clientHeight - pad) {
+			dy = container.clientHeight - pad - bottom;
+			if (top >= pad && top + dy < pad) dy = pad - top;
+		} else if (top < pad) {
+			dy = pad - top;
+		}
+		if (dx !== 0 || dy !== 0) {
+			offset = { x: offset.x + dx, y: offset.y + dy };
+		}
+	}
+
 	function zoom(factor: number): void {
 		if (!container) return;
 		const cx = container.clientWidth / 2;
@@ -226,25 +345,47 @@
 
 	$effect(() => {
 		void fitToken;
-		if (fitToken > 0) void tick().then(fit);
+		if (fitToken > 0) {
+			skipExternalPan = true;
+			void tick().then(fit);
+		}
+	});
+
+	$effect(() => {
+		const next = selectedKey;
+		if (next === prevSelectedKey) return;
+		prevSelectedKey = next;
+		const picked = lastCanvasPick;
+		lastCanvasPick = null;
+		if (!next || next === picked || skipExternalPan || needsFit) return;
+		void tick().then(() => {
+			if (selectedKey === next) ensureNodeInView(next, true);
+		});
 	});
 
 	onMount(() => {
-		let width = 0;
-		let height = 0;
+		let width = container?.clientWidth ?? 0;
+		let height = container?.clientHeight ?? 0;
+		if (needsFit && width > 0 && height > 0) fit();
 		const observer = new ResizeObserver(() => {
 			if (!container) return;
 			const nextWidth = container.clientWidth;
 			const nextHeight = container.clientHeight;
+			if (nextWidth === 0 || nextHeight === 0) return;
 			if (width === 0 || height === 0) {
 				width = nextWidth;
 				height = nextHeight;
+				if (needsFit) fit();
 				return;
 			}
 			if (nextWidth === width && nextHeight === height) return;
+			const prevWidth = width;
+			const prevHeight = height;
 			width = nextWidth;
 			height = nextHeight;
-			fit();
+			if (selectedKey && (nextWidth < prevWidth || nextHeight < prevHeight)) {
+				ensureNodeInView(selectedKey);
+			}
 		});
 		observer.observe(container);
 		return () => observer.disconnect();
@@ -260,20 +401,35 @@
 			x: event.clientX,
 			y: event.clientY,
 			ox: offset.x,
-			oy: offset.y
+			oy: offset.y,
+			moved: false
 		};
 		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 	}
 
 	function planeMove(event: PointerEvent): void {
 		if (!pan || pan.id !== event.pointerId) return;
+		const dx = event.clientX - pan.x;
+		const dy = event.clientY - pan.y;
+		if (!pan.moved && Math.hypot(dx, dy) >= 4) {
+			pan = { ...pan, moved: true };
+		}
 		offset = {
-			x: pan.ox + event.clientX - pan.x,
-			y: pan.oy + event.clientY - pan.y
+			x: pan.ox + dx,
+			y: pan.oy + dy
 		};
 	}
 
 	function planeUp(event: PointerEvent): void {
+		if (!pan || pan.id !== event.pointerId) return;
+		const wasMoved = pan.moved;
+		pan = null;
+		if (!wasMoved && !linkMode && selectedKey !== null) {
+			ondeselect?.();
+		}
+	}
+
+	function planeCancel(event: PointerEvent): void {
 		if (!pan || pan.id !== event.pointerId) return;
 		pan = null;
 	}
@@ -377,10 +533,14 @@
 	aria-label="Graph"
 	bind:this={container}
 	use:wheel
+	onscroll={(event) => {
+		event.currentTarget.scrollLeft = 0;
+		event.currentTarget.scrollTop = 0;
+	}}
 	onpointerdown={planeDown}
 	onpointermove={planeMove}
 	onpointerup={planeUp}
-	onpointercancel={planeUp}
+	onpointercancel={planeCancel}
 >
 	<div class="world" style:transform={`translate(${offset.x}px, ${offset.y}px) scale(${scale})`}>
 		{#each [...activePanes.values()] as pane (pane.key)}
@@ -413,7 +573,10 @@
 							drag = null;
 						}}
 						onclick={() => {
-							if (!suppressClick) onselect(node.key);
+							if (!suppressClick) {
+								lastCanvasPick = node.key;
+								onselect(node.key);
+							}
 							suppressClick = false;
 						}}
 						ondblclick={() => onopen(node.key)}
@@ -444,71 +607,36 @@
 					viewBox="0 0 8 8"
 					refX="7"
 					refY="4"
-					markerWidth="8"
-					markerHeight="8"
+					markerWidth={markerSize}
+					markerHeight={markerSize}
+					markerUnits="userSpaceOnUse"
 					orient="auto"
 				>
 					<path class="arrow" d="M0 0 L8 4 L0 8 z" />
 				</marker>
-				<marker
-					id="arrow-accent"
-					viewBox="0 0 8 8"
-					refX="7"
-					refY="4"
-					markerWidth="8"
-					markerHeight="8"
-					orient="auto"
-				>
-					<path class="arrow-accent" d="M0 0 L8 4 L0 8 z" />
-				</marker>
 			</defs>
-			{#each edges as edge (edge.id)}
-				{@const from = nodeLookup.get(edge.fromKey)}
-				{@const to = nodeLookup.get(edge.toKey)}
-				{#if from && to}
-					{@const target = center(to)}
-					{@const start = anchor(from, target)}
-					{@const end = anchor(to, center(from))}
-					{@const dashed = edgeKindOf(graph, edge.kindSlug)?.style === 'dashed'}
-					{@const highlighted =
-						(!dashed && pathSet.size > 0 && pathSet.has(edge.fromKey) && pathSet.has(edge.toKey)) ||
-						(selectedKey !== null && (edge.fromKey === selectedKey || edge.toKey === selectedKey))}
-					<g class="edge" class:highlighted>
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<line
-							x1={start.x}
-							y1={start.y}
-							x2={end.x}
-							y2={end.y}
+			{#each edgeRoutes as route (route.edge.id)}
+				<g class="edge">
+					{#if !route.highlighted}
+						<path
+							d={route.d}
 							class="line"
-							stroke-dasharray={dashed ? '5 5' : undefined}
-							marker-end={highlighted ? 'url(#arrow-accent)' : 'url(#arrow)'}
+							style:stroke-width={edgeStroke}
+							stroke-dasharray={route.dashed ? '5 5' : undefined}
+							marker-end="url(#arrow)"
 						/>
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<line
-							class="edge-hit"
-							x1={start.x}
-							y1={start.y}
-							x2={end.x}
-							y2={end.y}
-							onpointerdown={() => (pickedEdge = pickedEdge === edge.id ? null : edge.id)}
-							onpointerenter={() => (hovered = edge.id)}
-							onpointerleave={() => {
-								if (hovered === edge.id) hovered = null;
-							}}
-						/>
-						{#if hovered === edge.id || pickedEdge === edge.id}
-							<text
-								x={(start.x + end.x) / 2}
-								y={(start.y + end.y) / 2 - 6}
-								text-anchor="middle"
-								class="label"
-							>
-								{edgeKindOf(graph, edge.kindSlug)?.label ?? edge.kindSlug}
-							</text>
-						{/if}
-					</g>
-				{/if}
+					{/if}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<path
+						class="edge-hit"
+						d={route.d}
+						onpointerdown={() => (pickedEdge = pickedEdge === route.edge.id ? null : route.edge.id)}
+						onpointerenter={() => (hovered = route.edge.id)}
+						onpointerleave={() => {
+							if (hovered === route.edge.id) hovered = null;
+						}}
+					/>
+				</g>
 			{/each}
 		</svg>
 
@@ -538,7 +666,10 @@
 					drag = null;
 				}}
 				onclick={() => {
-					if (!suppressClick) onselect(node.key);
+					if (!suppressClick) {
+						lastCanvasPick = node.key;
+						onselect(node.key);
+					}
 					suppressClick = false;
 				}}
 				title={`${node.title} (${kindLabel(graph, node.kindSlug)})`}
@@ -563,13 +694,55 @@
 			</button>
 		{/each}
 
-		{#if loose.length > 0}
+		{#if unlinkedLabelPos}
 			<div
 				class="unlinked"
-				style:transform={`translate(${Math.min(...loose.map((key) => positions[key]?.x ?? 0))}px, ${Math.min(...loose.map((key) => positions[key]?.y ?? 0)) - 28}px)`}
+				style:transform={`translate(${unlinkedLabelPos.x}px, ${unlinkedLabelPos.y}px)`}
 			>
 				Unlinked {loose.length}
 			</div>
+		{/if}
+
+		{#if highlightedRoutes.length > 0}
+			<svg class="edges edges-top" width="100%" height="100%" aria-hidden="true">
+				<defs>
+					<marker
+						id="arrow-accent"
+						viewBox="0 0 8 8"
+						refX="7"
+						refY="4"
+						markerWidth={markerHighlightSize}
+						markerHeight={markerHighlightSize}
+						markerUnits="userSpaceOnUse"
+						orient="auto"
+					>
+						<path class="arrow-accent" d="M0 0 L8 4 L0 8 z" />
+					</marker>
+				</defs>
+				{#each highlightedRoutes as route (route.edge.id)}
+					<g class="edge highlighted">
+						<path
+							d={route.d}
+							class="line"
+							style:stroke-width={edgeHighlightStroke}
+							stroke-dasharray={route.dashed ? '5 5' : undefined}
+							marker-end="url(#arrow-accent)"
+						/>
+					</g>
+				{/each}
+			</svg>
+		{/if}
+
+		{#if hovered !== null || pickedEdge !== null}
+			<svg class="edge-labels" width="100%" height="100%" aria-hidden="true">
+				{#each edgeRoutes as route (route.edge.id)}
+					{#if hovered === route.edge.id || pickedEdge === route.edge.id}
+						<text x={route.midX} y={route.midY - 6} text-anchor="middle" class="label">
+							{route.label}
+						</text>
+					{/if}
+				{/each}
+			</svg>
 		{/if}
 	</div>
 </div>
@@ -609,24 +782,38 @@
 		transform-origin: 0 0;
 	}
 
-	.edges {
+	.edges,
+	.edge-labels {
 		position: absolute;
 		overflow: visible;
 		pointer-events: none;
+	}
+
+	.edges {
+		z-index: 1;
+	}
+
+	.edges-top {
+		z-index: 5;
+	}
+
+	.edge-labels {
+		z-index: 6;
 	}
 
 	.edge {
 		pointer-events: none;
 	}
 
-	.edge :global(line) {
-		pointer-events: stroke;
-		cursor: help;
+	.edge path {
+		fill: none;
 	}
 
 	.edge-hit {
 		stroke: transparent;
 		stroke-width: var(--space-3);
+		pointer-events: stroke;
+		cursor: help;
 	}
 	.line {
 		stroke: color-mix(in srgb, var(--color-fg-muted) 46%, transparent);
@@ -755,6 +942,7 @@
 		position: absolute;
 		top: 0;
 		left: 0;
+		z-index: 0;
 		box-sizing: border-box;
 		pointer-events: none;
 		border: var(--line) solid color-mix(in srgb, var(--state-color) 52%, var(--color-border));
@@ -842,6 +1030,7 @@
 		position: absolute;
 		top: 0;
 		left: 0;
+		z-index: 2;
 		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
@@ -859,6 +1048,7 @@
 	}
 
 	.node:hover {
+		z-index: 3;
 		border-color: color-mix(in srgb, var(--state-color) 75%, var(--color-fg-muted));
 		background: color-mix(
 			in srgb,
@@ -868,6 +1058,7 @@
 	}
 
 	.node.selected {
+		z-index: 3;
 		border-color: var(--color-accent);
 		outline: var(--focus-width) solid var(--color-accent);
 		outline-offset: var(--line);
@@ -879,7 +1070,7 @@
 	}
 
 	.node.dragging {
-		z-index: 2;
+		z-index: 4;
 		border-color: var(--color-accent);
 	}
 
@@ -892,7 +1083,7 @@
 		font-size: var(--text-sm);
 		font-weight: var(--weight-strong);
 		line-height: var(--leading-tight);
-		overflow-wrap: anywhere;
+		overflow-wrap: break-word;
 	}
 
 	.meta {
@@ -934,6 +1125,7 @@
 
 	.unlinked {
 		position: absolute;
+		z-index: 2;
 		color: var(--color-fg-muted);
 		font-size: var(--text-xs);
 		white-space: nowrap;
@@ -953,8 +1145,18 @@
 	.controls :global(.field) {
 		flex: none;
 	}
+	.controls :global(.select-wrap) {
+		flex: none;
+		width: auto;
+	}
 	.controls :global(select) {
 		width: auto;
+		min-height: var(--space-8);
+		padding-top: var(--space-1);
+		padding-bottom: var(--space-1);
+		background: var(--color-surface);
+		font-weight: var(--weight-strong);
+		line-height: var(--leading-tight);
 	}
 	.zoom {
 		margin-left: auto;

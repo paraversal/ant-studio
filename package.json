@@ -27,6 +27,8 @@
 		"bundle": "bash scripts/bundle.sh",
 		"release": "bash scripts/release.sh",
 		"icon": "bash scripts/icon.sh",
+		"seed:demo": "bun scripts/seed-demo.ts",
+		"screenshots": "bun scripts/screenshots.ts",
 		"verify": "bun run check:layers && bun run check && bun run lint && bun run test && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && kit doctor && kit lint"
 	},
 	"devDependencies": {

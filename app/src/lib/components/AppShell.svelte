@@ -11,7 +11,10 @@
 
 <div class="shell">
 	{@render sidebar()}
-	<main class="content" class:flush>{@render children()}</main>
+	<main class="content" class:flush>
+		{#if !flush}<div class="top-drag" data-tauri-drag-region aria-hidden="true"></div>{/if}
+		{@render children()}
+	</main>
 	{#if panel}<div class="panel-slot">{@render panel()}</div>{/if}
 </div>
 
@@ -34,6 +37,16 @@
 	.content.flush {
 		padding: 0;
 		overflow: hidden;
+	}
+
+	.top-drag {
+		display: none;
+	}
+
+	:global(:root[data-os='mac'][data-tauri='true']) .top-drag {
+		display: block;
+		height: var(--content-padding);
+		margin: calc(-1 * var(--content-padding)) calc(-1 * var(--content-padding)) 0;
 	}
 
 	.panel-slot {

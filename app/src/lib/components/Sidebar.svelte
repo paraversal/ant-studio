@@ -27,7 +27,8 @@
 </script>
 
 <nav class="sidebar" aria-label="Main">
-	{#if brand}<strong class="brand">{brand}</strong>{/if}
+	<div class="drag-strip" data-tauri-drag-region aria-hidden="true"></div>
+	{#if brand}<strong class="brand" data-tauri-drag-region>{brand}</strong>{/if}
 	{#if children}{@render children()}{/if}
 	{#if items.length}<ul>
 			{#each items as item (item.href)}
@@ -59,6 +60,21 @@
 		overflow: auto;
 		background: var(--color-bg-inset);
 		border-right: var(--line) solid var(--color-rule);
+	}
+
+	.drag-strip {
+		display: none;
+	}
+
+	:global(:root[data-os='mac'][data-tauri='true']) .sidebar {
+		padding-top: 0;
+	}
+
+	:global(:root[data-os='mac'][data-tauri='true']) .drag-strip {
+		display: block;
+		flex: none;
+		height: var(--space-8);
+		margin: 0 calc(-1 * var(--space-3)) calc(-1 * var(--space-4));
 	}
 
 	.brand {

@@ -138,6 +138,7 @@
 
 	onMount(() => {
 		applyPlatform();
+		if (isTauri()) document.documentElement.dataset.tauri = 'true';
 		for (const binding of bindings) shortcuts.add(binding);
 		void settings.load().then(() => loadThemes(true));
 		void loadProjects();

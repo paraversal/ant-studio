@@ -1,11 +1,20 @@
 ---
 name: ant
-description: Use when tracking work in Ant Studio, updating the development graph, adding a milestone, phase, gate, spike, task, or decision, checking what is blocked, or reading `ant` status for a repository.
+description: Automatically track work in Ant Studio whenever planning phases or tasks, starting or finishing steps, running code/UI reviews, adding milestones/gates/spikes/decisions, checking blockers, or updating a repository's development graph with `ant`.
 ---
 
 # Tracking Work with `ant`
 
 Ant Studio stores each project as a typed, directed graph in one SQLite database shared by the desktop window and the `ant` CLI. There are **no deadlines** (no start dates, due dates, calendars, or schedules). Progress is modeled with node kinds, statuses, tones, and directed edges.
+
+## Automatic lifecycle tracking
+
+When `ant` is on `PATH` inside a tracked repository (or when initializing tracking with `ant init`), keep the graph in sync automatically as part of normal engineering and review workflows—without waiting to be asked:
+
+- **Planning & starting work:** Before implementing a new phase, feature, or multi-step plan, upsert the planned `phase` (`planned` / `active`), `milestone` (`planned` / `active`), `task` (`todo` / `doing`), `decision` (`proposed`), and `gate` (`open`) nodes and link them (`contains`, `depends-on`, `blocks`).
+- **Progress & completion:** As steps start, finish, or hit blockers, update existing nodes with `ant node status <key> <status>` (`doing`, `done`, `blocked`, `passed`, `accepted`) rather than leaving stale statuses or creating duplicates.
+- **Reviews & audits:** Record confirmed findings (from `ui-review`, code review, or test failures) as `task` (`todo` / `blocked`) or `note` (`open`) nodes with `--actor agent:<reviewer> --json`, link affected nodes/gates, and mark them `done` once resolved.
+- **Report:** Include created or updated node keys in your summary.
 
 ## First steps before editing a graph
 

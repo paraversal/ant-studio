@@ -17,7 +17,7 @@ export const PANE_COL_GAP = 16;
 export const PANE_ROW_GAP = 18;
 
 const CARD_PAD_X = 26;
-const CARD_CHROME_Y = 41;
+const CARD_CHROME_Y = 46;
 const CARD_LINE_HEIGHT = 17;
 
 export type Point = { x: number; y: number };
@@ -71,24 +71,49 @@ type MacroItem = {
 	size: Size;
 };
 
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+
+function getMeasureContext(): CanvasRenderingContext2D | null {
+	if (measureCtx !== undefined) return measureCtx;
+	if (typeof document === 'undefined') {
+		measureCtx = null;
+		return null;
+	}
+	try {
+		const canvas = document.createElement('canvas');
+		const ctx = canvas.getContext('2d');
+		if (ctx) {
+			ctx.font = '600 14px "Atkinson Hyperlegible Next", system-ui, sans-serif';
+		}
+		measureCtx = ctx;
+	} catch {
+		measureCtx = null;
+	}
+	return measureCtx;
+}
+
 function charWidth(ch: string): number {
-	if (ch === ' ') return 4.2;
-	if (/[iljtfrI1|.,:;'"!`()[\]/\\]/.test(ch)) return 5.4;
-	if (/[mwMW@QG%&]/.test(ch)) return 10.8;
-	if (/[A-Z0-9]/.test(ch)) return 8.6;
-	return 7.6;
+	if (ch === ' ') return 4.4;
+	if (/[iljtfrI1|.,:;'"!`()[\]/\\]/.test(ch)) return 5.8;
+	if (/[mwMW@QG%&?]/.test(ch)) return 11;
+	if (/[A-Z0-9]/.test(ch)) return 8.8;
+	return 7.9;
 }
 
 function measureTextWidth(text: string): number {
+	const ctx = getMeasureContext();
+	if (ctx) {
+		return ctx.measureText(text).width * 1.04;
+	}
 	let width = 0;
 	for (const ch of text) width += charWidth(ch);
-	return width * 1.04;
+	return width * 1.06;
 }
 
 function wrapTitle(title: string, maxLineWidth: number): { lines: number; widest: number } {
 	const words = title.trim().split(/\s+/).filter(Boolean);
 	if (words.length === 0) return { lines: 1, widest: 0 };
-	const spaceW = charWidth(' ') * 1.04;
+	const spaceW = measureTextWidth(' ');
 	let lines = 1;
 	let current = 0;
 	let widest = 0;
@@ -228,42 +253,77 @@ export function layoutGraph(input: LayoutInput, focusKey: string | null = null):
 	const macroHardKeys = new Set(macroHard.flatMap((edge) => [edge.fromKey, edge.toKey]));
 	const hardMacros = macroItems.filter((item) => macroHardKeys.has(item.id));
 	const softMacros = macroItems.filter((item) => !macroHardKeys.has(item.id));
-	const macroGraph: Graph = {
-		nodes: macroItems.map((item) => ({
-			id: 0,
-			key: item.id,
-			kindId: 0,
-			kindSlug: item.kindSlug,
-			title: item.title,
-			body: '',
-			status: item.status,
-			x: null,
-			y: null,
-			updatedAt: 0
-		})),
-		hard: macroHard,
-		linked: macroSet
-	};
-
-	const component = collapse(
-		macroGraph,
-		macroGraph.nodes.filter((n) => macroHardKeys.has(n.key))
-	);
-	const { layers, ranks, hardPreds, hardOuts } = rankComponents(
-		macroGraph,
-		macroGraph.nodes.filter((n) => macroHardKeys.has(n.key)),
-		component
-	);
-
 	const focusMacro = focusKey ? macroOf(focusKey) : null;
-	const sinks = hardMacros.filter(
-		(item) => item.kindSlug === 'release' && ranks.get(item.id) === 0
-	);
-	const anchor = sinks.find((item) => item.id === focusMacro) ?? sinks[0];
-	const maxHardLayer = Math.max(0, ...layers.values());
-	if (anchor) layers.set(anchor.id, maxHardLayer);
 
-	// Soft-only macro items join their nearest hard macro neighbor's column (or column 0).
+	// Partition hard macros into weakly connected components so independent tracks become clean bands.
+	const hardBands = partitionWeakComponents(hardMacros, macroHard, focusMacro, nodeOrder);
+	const bandOfHard = new Map<string, number>();
+	const layers = new Map<string, number>();
+	const component = new Map<string, number>();
+	const bandData: Array<{
+		items: MacroItem[];
+		edges: EdgeDto[];
+		layers: Map<string, number>;
+		ranks: Map<string, number>;
+		hardPreds: Map<string, string[]>;
+		hardOuts: Map<string, string[]>;
+		component: Map<string, number>;
+		anchor: MacroItem | undefined;
+		maxLayer: number;
+	}> = [];
+
+	for (let bandIdx = 0; bandIdx < hardBands.length; bandIdx += 1) {
+		const bandItems = hardBands[bandIdx]!;
+		const bandSet = new Set(bandItems.map((item) => item.id));
+		for (const item of bandItems) bandOfHard.set(item.id, bandIdx);
+		const bandEdges = macroHard.filter(
+			(edge) => bandSet.has(edge.fromKey) && bandSet.has(edge.toKey)
+		);
+		const bandGraph: Graph = {
+			nodes: bandItems.map((item) => ({
+				id: 0,
+				key: item.id,
+				kindId: 0,
+				kindSlug: item.kindSlug,
+				title: item.title,
+				body: '',
+				status: item.status,
+				x: null,
+				y: null,
+				updatedAt: 0
+			})),
+			hard: bandEdges,
+			linked: bandSet
+		};
+		const bandComp = collapse(bandGraph, bandGraph.nodes);
+		const {
+			layers: bandLayers,
+			ranks: bandRanks,
+			hardPreds: bandPreds,
+			hardOuts: bandOuts
+		} = rankComponents(bandGraph, bandGraph.nodes, bandComp);
+		const sinks = bandItems.filter(
+			(item) => item.kindSlug === 'release' && bandRanks.get(item.id) === 0
+		);
+		const anchor = sinks.find((item) => item.id === focusMacro) ?? sinks[0];
+		const maxLayer = Math.max(0, ...bandLayers.values());
+		if (anchor) bandLayers.set(anchor.id, maxLayer);
+		for (const [key, layer] of bandLayers) layers.set(key, layer);
+		for (const [key, comp] of bandComp) component.set(key, comp);
+		bandData.push({
+			items: bandItems,
+			edges: bandEdges,
+			layers: bandLayers,
+			ranks: bandRanks,
+			hardPreds: bandPreds,
+			hardOuts: bandOuts,
+			component: bandComp,
+			anchor,
+			maxLayer
+		});
+	}
+
+	// Soft-only macro items join their nearest hard macro neighbor's column and band.
 	const mappedSoftEdges: EdgeDto[] = input.edges
 		.filter(
 			(edge) => !(edge.kindSlug === 'contains' && childToPhase.get(edge.toKey) === edge.fromKey)
@@ -275,7 +335,9 @@ export function layoutGraph(input: LayoutInput, focusKey: string | null = null):
 		}))
 		.filter((edge) => edge.fromKey !== edge.toKey);
 	const softColumns = assignSoftColumns(mappedSoftEdges, macroHardKeys, layers);
+	const softBand = assignSoftBands(mappedSoftEdges, macroHardKeys, bandOfHard);
 
+	const maxHardLayer = Math.max(0, ...layers.values());
 	const totalLayers = Math.max(maxHardLayer, ...softColumns.values(), 0);
 	const macroSizeById = new Map(macroItems.map((item) => [item.id, item.size]));
 	const columnWidths = new Array<number>(totalLayers + 1).fill(0);
@@ -294,171 +356,208 @@ export function layoutGraph(input: LayoutInput, focusKey: string | null = null):
 		if ((columnWidths[col] ?? 0) > 0) cursorX += (columnWidths[col] ?? 0) + COLUMN_GAP;
 	}
 
-	const isFloatingRoot = (item: MacroItem): boolean => {
-		if (internalLayouts.has(item.id) || item.id === anchor?.id) return false;
-		const comp = component.get(item.id);
-		const hasHardPred = (hardPreds.get(item.id) ?? []).some((pred) => component.get(pred) !== comp);
-		return !hasHardPred && (layers.get(item.id) ?? 0) > 0;
-	};
-
 	const macroPositions: Positions = {};
-	const columnBuckets = new Map<number, string[]>();
-	const floatingRootsByLayer = new Map<number, MacroItem[]>();
+	let bandCursorY = 0;
 
-	for (let layer = 0; layer <= maxHardLayer; layer += 1) {
-		const layerItems = hardMacros.filter((item) => (layers.get(item.id) ?? 0) === layer);
-		const roots = layerItems.filter(isFloatingRoot);
-		if (roots.length > 0) floatingRootsByLayer.set(layer, roots);
-		const columnNodes = layerItems.filter((item) => !isFloatingRoot(item));
-		columnNodes.sort((left, right) => {
-			if (left.id === anchor?.id) return 1;
-			if (right.id === anchor?.id) return -1;
-			const predsLeft = (hardPreds.get(left.id) ?? []).filter(
-				(pred) => component.get(pred) !== component.get(left.id)
+	for (let bandIdx = 0; bandIdx < bandData.length; bandIdx += 1) {
+		const band = bandData[bandIdx]!;
+		const isFloatingRoot = (item: MacroItem): boolean => {
+			if (internalLayouts.has(item.id) || item.id === band.anchor?.id) return false;
+			const comp = band.component.get(item.id);
+			const hasHardPred = (band.hardPreds.get(item.id) ?? []).some(
+				(pred) => band.component.get(pred) !== comp
 			);
-			const predsRight = (hardPreds.get(right.id) ?? []).filter(
-				(pred) => component.get(pred) !== component.get(right.id)
-			);
-			if (predsLeft.length > 0 && predsRight.length > 0) {
-				const avgLeft =
-					predsLeft.reduce((sum, key) => sum + (macroPositions[key]?.y ?? 0), 0) / predsLeft.length;
-				const avgRight =
-					predsRight.reduce((sum, key) => sum + (macroPositions[key]?.y ?? 0), 0) /
-					predsRight.length;
-				if (Math.abs(avgLeft - avgRight) > 1) return avgLeft - avgRight;
-			}
-			const rankLeft = ranks.get(left.id) ?? 0;
-			const rankRight = ranks.get(right.id) ?? 0;
-			if (rankLeft !== rankRight) return rankRight - rankLeft;
-			return nodeOrder(left, right);
-		});
-
-		let nextY = 0;
-		const bucket: string[] = [];
-		for (const item of columnNodes) {
-			const comp = component.get(item.id);
-			let minFromPreds = 0;
-			for (const pred of hardPreds.get(item.id) ?? []) {
-				if (component.get(pred) === comp) continue;
-				const predY = macroPositions[pred]?.y;
-				if (predY !== undefined) minFromPreds = Math.max(minFromPreds, predY + CASCADE_STEP);
-			}
-			const y = Math.max(nextY, minFromPreds);
-			macroPositions[item.id] = { x: columnX[layer] ?? 0, y };
-			nextY = y + item.size.height + ROW_GAP;
-			bucket.push(item.id);
-		}
-		if (bucket.length > 0) columnBuckets.set(layer, bucket);
-	}
-
-	// Pull source/intermediate pipeline items downward toward targets when column space allows.
-	for (let layer = maxHardLayer - 1; layer >= 0; layer -= 1) {
-		const bucket = columnBuckets.get(layer) ?? [];
-		for (let index = bucket.length - 1; index >= 0; index -= 1) {
-			const key = bucket[index];
-			if (!key) continue;
-			const itemSize = macroSizeById.get(key) ?? { width: NODE_WIDTH, height: NODE_HEIGHT };
-			const comp = component.get(key);
-			const outs = (hardOuts.get(key) ?? []).filter((target) => component.get(target) !== comp);
-			if (outs.length === 0) continue;
-			let maxAllowed = Math.min(
-				...outs.map((target) => (macroPositions[target]?.y ?? 0) - CASCADE_STEP)
-			);
-			const nextInColumn = bucket[index + 1];
-			if (nextInColumn) {
-				maxAllowed = Math.min(
-					maxAllowed,
-					(macroPositions[nextInColumn]?.y ?? 0) - itemSize.height - ROW_GAP
-				);
-			}
-			const current = macroPositions[key];
-			if (current && Number.isFinite(maxAllowed) && maxAllowed > current.y) {
-				current.y = maxAllowed;
-			}
-		}
-	}
-
-	// Place floating roots (decisions/prereqs with no predecessors) directly above their nearest target
-	// in free intervals of their ALAP column, packing multiple roots side-by-side when column width allows
-	// so multi-root towers don't push entire branches downward.
-	for (let layer = maxHardLayer - 1; layer >= 0; layer -= 1) {
-		const roots = floatingRootsByLayer.get(layer);
-		if (!roots || roots.length === 0) continue;
-		const bucket = columnBuckets.get(layer) ?? [];
-		const colW = columnWidths[layer] ?? MAX_NODE_WIDTH;
-		const colStartX = columnX[layer] ?? 0;
-		const minTargetY = (key: string): number => {
-			const comp = component.get(key);
-			const outs = (hardOuts.get(key) ?? []).filter((t) => component.get(t) !== comp);
-			if (outs.length === 0) return 0;
-			return Math.min(...outs.map((t) => macroPositions[t]?.y ?? 0));
+			return !hasHardPred && (band.layers.get(item.id) ?? 0) > 0;
 		};
-		roots.sort((a, b) => minTargetY(b.id) - minTargetY(a.id) || nodeOrder(a, b));
 
-		const occupiedBoxes: Array<{ start: number; end: number }> = bucket
-			.map((id) => {
-				const y = macroPositions[id]?.y ?? 0;
-				const h = macroSizeById.get(id)?.height ?? NODE_HEIGHT;
-				return { start: y, end: y + h };
-			})
-			.sort((a, b) => a.start - b.start);
+		const bandPositions: Positions = {};
+		const columnBuckets = new Map<number, string[]>();
+		const floatingRootsByLayer = new Map<number, MacroItem[]>();
 
-		// Group roots into horizontal shelves of width <= max(colW, MAX_NODE_WIDTH) when consecutive.
-		const shelves: MacroItem[][] = [];
-		for (const root of roots) {
-			const lastShelf = shelves[shelves.length - 1];
-			if (lastShelf) {
-				const usedW =
-					lastShelf.reduce((sum, item) => sum + item.size.width, 0) +
-					lastShelf.length * PANE_COL_GAP;
-				if (usedW + root.size.width <= colW) {
-					lastShelf.push(root);
-					continue;
-				}
-			}
-			shelves.push([root]);
+		// 1) Initial topological ordering + floating root split.
+		for (let layer = 0; layer <= band.maxLayer; layer += 1) {
+			const layerItems = band.items.filter((item) => (band.layers.get(item.id) ?? 0) === layer);
+			const roots = layerItems.filter(isFloatingRoot);
+			if (roots.length > 0) floatingRootsByLayer.set(layer, roots);
+			const columnNodes = layerItems.filter((item) => !isFloatingRoot(item));
+			columnNodes.sort((left, right) => {
+				if (left.id === band.anchor?.id) return 1;
+				if (right.id === band.anchor?.id) return -1;
+				const rankLeft = band.ranks.get(left.id) ?? 0;
+				const rankRight = band.ranks.get(right.id) ?? 0;
+				if (rankLeft !== rankRight) return rankRight - rankLeft;
+				return nodeOrder(left, right);
+			});
+			columnBuckets.set(
+				layer,
+				columnNodes.map((item) => item.id)
+			);
 		}
 
-		for (const shelf of shelves) {
-			const shelfHeight = Math.max(...shelf.map((item) => item.size.height));
-			const limit = Math.min(...shelf.map((item) => minTargetY(item.id))) - CASCADE_STEP;
-			let placedY = limit - shelfHeight;
-			occupiedBoxes.sort((a, b) => a.start - b.start);
-			for (let idx = occupiedBoxes.length - 1; idx >= 0; idx -= 1) {
-				const box = occupiedBoxes[idx]!;
-				if (placedY < box.end + ROW_GAP && placedY + shelfHeight + ROW_GAP > box.start) {
-					placedY = box.start - shelfHeight - ROW_GAP;
+		// 2) Forward/backward barycenter sweeps to minimize edge crossings across layers.
+		barycenterSweep(
+			band.maxLayer,
+			columnBuckets,
+			band.hardPreds,
+			band.hardOuts,
+			band.component,
+			band.anchor?.id
+		);
+
+		// 3) Cascade placement top-down using barycenter order.
+		for (let layer = 0; layer <= band.maxLayer; layer += 1) {
+			const bucket = columnBuckets.get(layer) ?? [];
+			let nextY = 0;
+			for (const id of bucket) {
+				const size = macroSizeById.get(id) ?? { width: NODE_WIDTH, height: NODE_HEIGHT };
+				const comp = band.component.get(id);
+				let minFromPreds = 0;
+				for (const pred of band.hardPreds.get(id) ?? []) {
+					if (band.component.get(pred) === comp) continue;
+					const predY = bandPositions[pred]?.y;
+					if (predY !== undefined) minFromPreds = Math.max(minFromPreds, predY + CASCADE_STEP);
+				}
+				const y = Math.max(nextY, minFromPreds);
+				bandPositions[id] = { x: columnX[layer] ?? 0, y };
+				nextY = y + size.height + ROW_GAP;
+			}
+		}
+
+		// 4) Pull source/intermediate pipeline items downward toward targets when column space allows.
+		for (let layer = band.maxLayer - 1; layer >= 0; layer -= 1) {
+			const bucket = columnBuckets.get(layer) ?? [];
+			for (let index = bucket.length - 1; index >= 0; index -= 1) {
+				const key = bucket[index];
+				if (!key) continue;
+				const itemSize = macroSizeById.get(key) ?? { width: NODE_WIDTH, height: NODE_HEIGHT };
+				const comp = band.component.get(key);
+				const outs = (band.hardOuts.get(key) ?? []).filter(
+					(target) => band.component.get(target) !== comp
+				);
+				if (outs.length === 0) continue;
+				let maxAllowed = Math.min(
+					...outs.map((target) => (bandPositions[target]?.y ?? 0) - CASCADE_STEP)
+				);
+				const nextInColumn = bucket[index + 1];
+				if (nextInColumn) {
+					maxAllowed = Math.min(
+						maxAllowed,
+						(bandPositions[nextInColumn]?.y ?? 0) - itemSize.height - ROW_GAP
+					);
+				}
+				const current = bandPositions[key];
+				if (current && Number.isFinite(maxAllowed) && maxAllowed > current.y) {
+					current.y = maxAllowed;
 				}
 			}
-			let xOffset = colStartX;
-			for (const root of shelf) {
-				macroPositions[root.id] = { x: xOffset, y: placedY };
-				xOffset += root.size.width + PANE_COL_GAP;
-				bucket.push(root.id);
-			}
-			occupiedBoxes.push({ start: placedY, end: placedY + shelfHeight });
 		}
-		columnBuckets.set(layer, bucket);
+
+		// 5) Place floating roots above their nearest target in free intervals of their column.
+		for (let layer = band.maxLayer - 1; layer >= 0; layer -= 1) {
+			const roots = floatingRootsByLayer.get(layer);
+			if (!roots || roots.length === 0) continue;
+			const bucket = columnBuckets.get(layer) ?? [];
+			const colW = columnWidths[layer] ?? MAX_NODE_WIDTH;
+			const colStartX = columnX[layer] ?? 0;
+			const minTargetY = (key: string): number => {
+				const comp = band.component.get(key);
+				const outs = (band.hardOuts.get(key) ?? []).filter((t) => band.component.get(t) !== comp);
+				if (outs.length === 0) return 0;
+				return Math.min(...outs.map((t) => bandPositions[t]?.y ?? 0));
+			};
+			roots.sort((a, b) => minTargetY(b.id) - minTargetY(a.id) || nodeOrder(a, b));
+
+			const occupiedBoxes: Array<{ start: number; end: number }> = bucket
+				.map((id) => {
+					const y = bandPositions[id]?.y ?? 0;
+					const h = macroSizeById.get(id)?.height ?? NODE_HEIGHT;
+					return { start: y, end: y + h };
+				})
+				.sort((a, b) => a.start - b.start);
+
+			const shelves: MacroItem[][] = [];
+			for (const root of roots) {
+				const lastShelf = shelves[shelves.length - 1];
+				if (lastShelf) {
+					const usedW =
+						lastShelf.reduce((sum, item) => sum + item.size.width, 0) +
+						lastShelf.length * PANE_COL_GAP;
+					if (usedW + root.size.width <= colW) {
+						lastShelf.push(root);
+						continue;
+					}
+				}
+				shelves.push([root]);
+			}
+
+			for (const shelf of shelves) {
+				const shelfHeight = Math.max(...shelf.map((item) => item.size.height));
+				const limit = Math.min(...shelf.map((item) => minTargetY(item.id))) - CASCADE_STEP;
+				let placedY = limit - shelfHeight;
+				occupiedBoxes.sort((a, b) => a.start - b.start);
+				for (let idx = occupiedBoxes.length - 1; idx >= 0; idx -= 1) {
+					const box = occupiedBoxes[idx]!;
+					if (placedY < box.end + ROW_GAP && placedY + shelfHeight + ROW_GAP > box.start) {
+						placedY = box.start - shelfHeight - ROW_GAP;
+					}
+				}
+				let xOffset = colStartX;
+				for (const root of shelf) {
+					bandPositions[root.id] = { x: xOffset, y: placedY };
+					xOffset += root.size.width + PANE_COL_GAP;
+					bucket.push(root.id);
+				}
+				occupiedBoxes.push({ start: placedY, end: placedY + shelfHeight });
+			}
+			columnBuckets.set(layer, bucket);
+		}
+
+		// 6) Place soft-only macro items attached to this band right next to their connected neighbor.
+		const bandSoft = softMacros.filter((item) => softBand.get(item.id) === bandIdx).sort(nodeOrder);
+		placeSoftNearNeighbors(
+			bandSoft,
+			mappedSoftEdges,
+			softColumns,
+			columnX,
+			bandPositions,
+			macroSizeById
+		);
+
+		// Normalize band y-coordinates to start cleanly at bandCursorY.
+		let minBandY = Infinity;
+		let maxBandBottom = -Infinity;
+		for (const [id, pt] of Object.entries(bandPositions)) {
+			const h = macroSizeById.get(id)?.height ?? NODE_HEIGHT;
+			minBandY = Math.min(minBandY, pt.y);
+			maxBandBottom = Math.max(maxBandBottom, pt.y + h);
+		}
+		if (Number.isFinite(minBandY)) {
+			const shift = bandCursorY - minBandY;
+			for (const [id, pt] of Object.entries(bandPositions)) {
+				macroPositions[id] = { x: pt.x, y: pt.y + shift };
+			}
+			bandCursorY = maxBandBottom + shift + BAND_GAP;
+		}
 	}
 
-	// Place soft-only macro items cleanly below their column's bottom.
-	const columnBottom = new Map<number, number>();
-	for (const item of hardMacros) {
-		const layer = layers.get(item.id) ?? 0;
-		const bottom = (macroPositions[item.id]?.y ?? 0) + item.size.height + ROW_GAP;
-		columnBottom.set(layer, Math.max(columnBottom.get(layer) ?? 0, bottom));
-	}
-	for (const item of [...softMacros].sort(nodeOrder)) {
-		const col = softColumns.get(item.id) ?? 0;
-		const y = columnBottom.get(col) ?? 0;
-		macroPositions[item.id] = { x: columnX[col] ?? 0, y };
-		columnBottom.set(col, y + item.size.height + ROW_GAP);
-	}
-
-	// Normalize macroPositions so all coordinates start cleanly at y >= 0.
-	const minMacroY = Math.min(0, ...Object.values(macroPositions).map((pt) => pt.y));
-	if (minMacroY < 0) {
-		for (const pt of Object.values(macroPositions)) pt.y -= minMacroY;
+	// Place any completely soft-only macro items (no hard component) in a final band.
+	const unattachedSoft = softMacros.filter((item) => !softBand.has(item.id)).sort(nodeOrder);
+	if (unattachedSoft.length > 0) {
+		const softPositions: Positions = {};
+		placeSoftNearNeighbors(
+			unattachedSoft,
+			mappedSoftEdges,
+			softColumns,
+			columnX,
+			softPositions,
+			macroSizeById
+		);
+		let minSoftY = Infinity;
+		for (const pt of Object.values(softPositions)) minSoftY = Math.min(minSoftY, pt.y);
+		const shift = Number.isFinite(minSoftY) ? bandCursorY - minSoftY : bandCursorY;
+		for (const [id, pt] of Object.entries(softPositions)) {
+			macroPositions[id] = { x: pt.x, y: pt.y + shift };
+		}
 	}
 
 	// Materialize final node positions & pane rects.
@@ -545,19 +644,19 @@ export function layoutGraph(input: LayoutInput, focusKey: string | null = null):
 		3,
 		Math.min(5, Math.floor((width + COLUMN_GAP) / unlinkedStrideX) || 3)
 	);
-	let slot = 0;
-	for (const node of unlinked) {
+	let unlinkedCol = 0;
+	let unlinkedRowY = unlinkedY;
+	let unlinkedRowH = NODE_HEIGHT;
+	for (const node of [...unlinked].sort(nodeOrder)) {
 		if (manual && node.x != null && node.y != null) continue;
 		const size = sizes[node.key] ?? { width: NODE_WIDTH, height: NODE_HEIGHT };
-		const slotRowH = Math.max(size.height, NODE_HEIGHT) + ROW_GAP;
 		for (;;) {
 			const candidate = {
-				x: (slot % unlinkedCols) * unlinkedStrideX,
-				y: unlinkedY + Math.floor(slot / unlinkedCols) * slotRowH,
+				x: unlinkedCol * unlinkedStrideX,
+				y: unlinkedRowY,
 				width: size.width,
 				height: size.height
 			};
-			slot += 1;
 			const clash = placedRects.some(
 				(rect) =>
 					candidate.x < rect.x + rect.width + COLUMN_GAP / 2 &&
@@ -565,9 +664,23 @@ export function layoutGraph(input: LayoutInput, focusKey: string | null = null):
 					candidate.y < rect.y + rect.height + ROW_GAP / 2 &&
 					candidate.y + candidate.height + ROW_GAP / 2 > rect.y
 			);
-			if (clash) continue;
+			unlinkedCol += 1;
+			if (clash) {
+				if (unlinkedCol >= unlinkedCols) {
+					unlinkedCol = 0;
+					unlinkedRowY += unlinkedRowH + ROW_GAP;
+					unlinkedRowH = NODE_HEIGHT;
+				}
+				continue;
+			}
 			positions[node.key] = { x: candidate.x, y: candidate.y };
 			placedRects.push(candidate);
+			unlinkedRowH = Math.max(unlinkedRowH, size.height);
+			if (unlinkedCol >= unlinkedCols) {
+				unlinkedCol = 0;
+				unlinkedRowY += unlinkedRowH + ROW_GAP;
+				unlinkedRowH = NODE_HEIGHT;
+			}
 			break;
 		}
 	}
@@ -590,6 +703,196 @@ export function layoutGraph(input: LayoutInput, focusKey: string | null = null):
 			: [],
 		path: focusKey ? [...hardAncestors(graph, focusKey)] : []
 	};
+}
+
+function partitionWeakComponents(
+	items: MacroItem[],
+	edges: EdgeDto[],
+	focusId: string | null,
+	order: (left: MacroItem, right: MacroItem) => number
+): MacroItem[][] {
+	if (items.length === 0) return [];
+	const byId = new Map(items.map((item) => [item.id, item]));
+	const adj = new Map<string, string[]>();
+	for (const item of items) adj.set(item.id, []);
+	for (const edge of edges) {
+		if (!byId.has(edge.fromKey) || !byId.has(edge.toKey)) continue;
+		adj.get(edge.fromKey)?.push(edge.toKey);
+		adj.get(edge.toKey)?.push(edge.fromKey);
+	}
+	const seen = new Set<string>();
+	const groups: MacroItem[][] = [];
+	for (const item of items) {
+		if (seen.has(item.id)) continue;
+		const group: MacroItem[] = [];
+		const queue = [item.id];
+		seen.add(item.id);
+		for (let i = 0; i < queue.length; i += 1) {
+			const id = queue[i]!;
+			const found = byId.get(id);
+			if (found) group.push(found);
+			for (const next of adj.get(id) ?? []) {
+				if (seen.has(next)) continue;
+				seen.add(next);
+				queue.push(next);
+			}
+		}
+		group.sort(order);
+		groups.push(group);
+	}
+	groups.sort((left, right) => {
+		const leftFocus = focusId ? left.some((item) => item.id === focusId) : false;
+		const rightFocus = focusId ? right.some((item) => item.id === focusId) : false;
+		if (leftFocus !== rightFocus) return leftFocus ? -1 : 1;
+		if (left.length !== right.length) return right.length - left.length;
+		return order(left[0]!, right[0]!);
+	});
+	return groups;
+}
+
+function assignSoftBands(
+	edges: EdgeDto[],
+	hardKeys: Set<string>,
+	hardBands: Map<string, number>
+): Map<string, number> {
+	const adj = new Map<string, string[]>();
+	for (const edge of edges) {
+		const a = adj.get(edge.fromKey) ?? [];
+		a.push(edge.toKey);
+		adj.set(edge.fromKey, a);
+		const b = adj.get(edge.toKey) ?? [];
+		b.push(edge.fromKey);
+		adj.set(edge.toKey, b);
+	}
+	const bands = new Map<string, number>();
+	const queue: string[] = [];
+	for (const key of hardKeys) {
+		const b = hardBands.get(key);
+		if (b !== undefined) {
+			bands.set(key, b);
+			queue.push(key);
+		}
+	}
+	for (let i = 0; i < queue.length; i += 1) {
+		const current = queue[i]!;
+		const b = bands.get(current)!;
+		for (const neighbor of adj.get(current) ?? []) {
+			if (bands.has(neighbor)) continue;
+			bands.set(neighbor, b);
+			queue.push(neighbor);
+		}
+	}
+	return bands;
+}
+
+function barycenterSweep(
+	maxLayer: number,
+	buckets: Map<number, string[]>,
+	hardPreds: Map<string, string[]>,
+	hardOuts: Map<string, string[]>,
+	component: Map<string, number>,
+	anchorId?: string
+): void {
+	if (maxLayer <= 0) return;
+	const indexOf = new Map<string, number>();
+	const refreshIndex = () => {
+		for (let l = 0; l <= maxLayer; l += 1) {
+			(buckets.get(l) ?? []).forEach((id, idx) => indexOf.set(id, idx));
+		}
+	};
+	refreshIndex();
+	for (let pass = 0; pass < 3; pass += 1) {
+		for (let l = 1; l <= maxLayer; l += 1) {
+			const bucket = buckets.get(l);
+			if (!bucket || bucket.length <= 1) continue;
+			bucket.sort((a, b) => {
+				if (a === anchorId) return 1;
+				if (b === anchorId) return -1;
+				const pa = (hardPreds.get(a) ?? []).filter((p) => component.get(p) !== component.get(a));
+				const pb = (hardPreds.get(b) ?? []).filter((p) => component.get(p) !== component.get(b));
+				const ba =
+					pa.length > 0 ? pa.reduce((s, p) => s + (indexOf.get(p) ?? 0), 0) / pa.length : Infinity;
+				const bb =
+					pb.length > 0 ? pb.reduce((s, p) => s + (indexOf.get(p) ?? 0), 0) / pb.length : Infinity;
+				if (ba !== bb && Number.isFinite(ba) && Number.isFinite(bb)) return ba - bb;
+				return (indexOf.get(a) ?? 0) - (indexOf.get(b) ?? 0);
+			});
+			refreshIndex();
+		}
+		for (let l = maxLayer - 1; l >= 0; l -= 1) {
+			const bucket = buckets.get(l);
+			if (!bucket || bucket.length <= 1) continue;
+			bucket.sort((a, b) => {
+				if (a === anchorId) return 1;
+				if (b === anchorId) return -1;
+				const oa = (hardOuts.get(a) ?? []).filter((t) => component.get(t) !== component.get(a));
+				const ob = (hardOuts.get(b) ?? []).filter((t) => component.get(t) !== component.get(b));
+				const ba =
+					oa.length > 0 ? oa.reduce((s, t) => s + (indexOf.get(t) ?? 0), 0) / oa.length : Infinity;
+				const bb =
+					ob.length > 0 ? ob.reduce((s, t) => s + (indexOf.get(t) ?? 0), 0) / ob.length : Infinity;
+				if (ba !== bb && Number.isFinite(ba) && Number.isFinite(bb)) return ba - bb;
+				return (indexOf.get(a) ?? 0) - (indexOf.get(b) ?? 0);
+			});
+			refreshIndex();
+		}
+	}
+}
+
+function placeSoftNearNeighbors(
+	softItems: MacroItem[],
+	edges: EdgeDto[],
+	softColumns: Map<string, number>,
+	columnX: number[],
+	positions: Positions,
+	sizeById: Map<string, Size>
+): void {
+	if (softItems.length === 0) return;
+	const neighbors = new Map<string, Array<{ key: string; outgoing: boolean }>>();
+	for (const item of softItems) neighbors.set(item.id, []);
+	for (const edge of edges) {
+		neighbors.get(edge.fromKey)?.push({ key: edge.toKey, outgoing: true });
+		neighbors.get(edge.toKey)?.push({ key: edge.fromKey, outgoing: false });
+	}
+	const boxesByCol = new Map<number, Array<{ start: number; end: number }>>();
+	for (const [key, pt] of Object.entries(positions)) {
+		const col = softColumns.get(key) ?? 0;
+		const h = sizeById.get(key)?.height ?? NODE_HEIGHT;
+		const list = boxesByCol.get(col) ?? [];
+		list.push({ start: pt.y, end: pt.y + h });
+		boxesByCol.set(col, list);
+	}
+	const overlaps = (col: number, y: number, h: number): boolean =>
+		(boxesByCol.get(col) ?? []).some((box) => y < box.end + ROW_GAP && y + h + ROW_GAP > box.start);
+
+	for (const item of softItems) {
+		const col = softColumns.get(item.id) ?? 0;
+		const h = item.size.height;
+		const colBoxes = boxesByCol.get(col) ?? [];
+		const colBottom = colBoxes.reduce((max, box) => Math.max(max, box.end + ROW_GAP), 0);
+		const linked = (neighbors.get(item.id) ?? []).filter((n) => positions[n.key] !== undefined);
+		const candidates: number[] = [];
+		for (const ref of linked) {
+			const pt = positions[ref.key]!;
+			const refH = sizeById.get(ref.key)?.height ?? NODE_HEIGHT;
+			if (ref.outgoing) {
+				candidates.push(pt.y - h - ROW_GAP, pt.y + refH + ROW_GAP);
+			} else {
+				candidates.push(pt.y + refH + ROW_GAP, pt.y - h - ROW_GAP);
+			}
+		}
+		candidates.push(colBottom);
+		let chosenY = colBottom;
+		for (const y of candidates) {
+			if (!overlaps(col, y, h)) {
+				chosenY = y;
+				break;
+			}
+		}
+		positions[item.id] = { x: columnX[col] ?? 0, y: chosenY };
+		colBoxes.push({ start: chosenY, end: chosenY + h });
+		boxesByCol.set(col, colBoxes);
+	}
 }
 
 function extractPhaseGroups(
@@ -640,29 +943,67 @@ function layoutPhaseInternal(
 		const intraGraph: Graph = { nodes: hardChildren, hard: intraEdges, linked: intraHardKeys };
 		const comp = collapse(intraGraph, hardChildren);
 		const { layers: depths, hardPreds } = rankTopDown(intraGraph, hardChildren, comp);
+		const hardOuts = new Map<string, string[]>();
+		for (const child of hardChildren) hardOuts.set(child.key, []);
+		for (const edge of intraEdges) hardOuts.get(edge.fromKey)?.push(edge.toKey);
 		const maxRow = Math.max(0, ...depths.values());
 
+		const rowBuckets = new Map<number, NodeDto[]>();
 		for (let row = 0; row <= maxRow; row += 1) {
-			const rowNodes = hardChildren.filter((child) => (depths.get(child.key) ?? 0) === row);
-			rowNodes.sort((left, right) => {
-				const predsLeft = (hardPreds.get(left.key) ?? []).filter(
-					(p) => comp.get(p) !== comp.get(left.key)
-				);
-				const predsRight = (hardPreds.get(right.key) ?? []).filter(
-					(p) => comp.get(p) !== comp.get(right.key)
-				);
-				const laneLeft =
-					predsLeft.length > 0
-						? Math.min(...predsLeft.map((p) => cells.get(p)?.lane ?? 0))
-						: Number.MAX_SAFE_INTEGER;
-				const laneRight =
-					predsRight.length > 0
-						? Math.min(...predsRight.map((p) => cells.get(p)?.lane ?? 0))
-						: Number.MAX_SAFE_INTEGER;
-				if (laneLeft !== laneRight) return laneLeft - laneRight;
-				return order(left, right);
-			});
+			rowBuckets.set(
+				row,
+				hardChildren.filter((child) => (depths.get(child.key) ?? 0) === row).sort(order)
+			);
+		}
+		// Forward/backward lane index sweeps reduce intra-phase crossings.
+		const indexOf = new Map<string, number>();
+		const refreshIndex = () => {
+			for (let row = 0; row <= maxRow; row += 1) {
+				(rowBuckets.get(row) ?? []).forEach((n, idx) => indexOf.set(n.key, idx));
+			}
+		};
+		refreshIndex();
+		for (let pass = 0; pass < 3; pass += 1) {
+			for (let row = 1; row <= maxRow; row += 1) {
+				const list = rowBuckets.get(row) ?? [];
+				list.sort((a, b) => {
+					const pa = (hardPreds.get(a.key) ?? []).filter((p) => comp.get(p) !== comp.get(a.key));
+					const pb = (hardPreds.get(b.key) ?? []).filter((p) => comp.get(p) !== comp.get(b.key));
+					const ba =
+						pa.length > 0
+							? pa.reduce((s, p) => s + (indexOf.get(p) ?? 0), 0) / pa.length
+							: Infinity;
+					const bb =
+						pb.length > 0
+							? pb.reduce((s, p) => s + (indexOf.get(p) ?? 0), 0) / pb.length
+							: Infinity;
+					if (ba !== bb && Number.isFinite(ba) && Number.isFinite(bb)) return ba - bb;
+					return (indexOf.get(a.key) ?? 0) - (indexOf.get(b.key) ?? 0);
+				});
+				refreshIndex();
+			}
+			for (let row = maxRow - 1; row >= 0; row -= 1) {
+				const list = rowBuckets.get(row) ?? [];
+				list.sort((a, b) => {
+					const oa = (hardOuts.get(a.key) ?? []).filter((t) => comp.get(t) !== comp.get(a.key));
+					const ob = (hardOuts.get(b.key) ?? []).filter((t) => comp.get(t) !== comp.get(b.key));
+					const ba =
+						oa.length > 0
+							? oa.reduce((s, t) => s + (indexOf.get(t) ?? 0), 0) / oa.length
+							: Infinity;
+					const bb =
+						ob.length > 0
+							? ob.reduce((s, t) => s + (indexOf.get(t) ?? 0), 0) / ob.length
+							: Infinity;
+					if (ba !== bb && Number.isFinite(ba) && Number.isFinite(bb)) return ba - bb;
+					return (indexOf.get(a.key) ?? 0) - (indexOf.get(b.key) ?? 0);
+				});
+				refreshIndex();
+			}
+		}
 
+		for (let row = 0; row <= maxRow; row += 1) {
+			const rowNodes = rowBuckets.get(row) ?? [];
 			for (const child of rowNodes) {
 				const preds = (hardPreds.get(child.key) ?? []).filter(
 					(p) => comp.get(p) !== comp.get(child.key)
@@ -670,9 +1011,7 @@ function layoutPhaseInternal(
 				const preferred =
 					preds.length > 0 ? Math.min(...preds.map((p) => cells.get(p)?.lane ?? 0)) : 0;
 				let lane = preferred;
-				let targetRow = row;
-				// If a cycle member shares `row` with a node already in `lane`, step down cleanly
-				// only when preferred is occupied by a sibling vs cycle-mate.
+				const targetRow = row;
 				while (occupied.has(cellKey(targetRow, lane))) {
 					lane += 1;
 				}
@@ -703,6 +1042,7 @@ function layoutPhaseInternal(
 	const rawMaxRow = Math.max(0, ...[...cells.values()].map((cell) => cell.row));
 	if (rawMaxRow >= 4) {
 		const rowLimit = rawMaxRow >= 5 ? 3 : 4;
+		const rawLaneSpan = Math.max(0, ...[...cells.values()].map((cell) => cell.lane)) + 1;
 		const foldedOccupied = new Set<string>();
 		const folded = new Map<string, { row: number; lane: number }>();
 		const byCell = [...cells.entries()].sort(
@@ -711,7 +1051,7 @@ function layoutPhaseInternal(
 		for (const [key, cell] of byCell) {
 			const block = Math.floor(cell.row / rowLimit);
 			const newRow = cell.row % rowLimit;
-			let newLane = cell.lane + block;
+			let newLane = cell.lane + block * rawLaneSpan;
 			while (foldedOccupied.has(cellKey(newRow, newLane))) {
 				newLane += 1;
 			}
@@ -762,6 +1102,10 @@ function layoutPhaseInternal(
 		Math.max(144, Math.ceil(measureTextWidth(phaseNode.title) + phaseStatusLabel.length * 6.8 + 68))
 	);
 	const width = Math.max(innerWidth + PANE_PAD_X * 2, headerMinWidth);
+	const extraPadX = Math.max(0, Math.floor((width - PANE_PAD_X * 2 - innerWidth) / 2));
+	if (extraPadX > 0) {
+		for (const pt of Object.values(rel)) pt.x += extraPadX;
+	}
 	const height = PANE_TOP + innerHeight + PANE_PAD_BOTTOM;
 	return { rel, size: { width, height }, children: children.map((c) => c.key) };
 }

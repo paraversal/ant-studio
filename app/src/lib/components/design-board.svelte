@@ -32,6 +32,7 @@
 	import Tooltip from '$components/Tooltip.svelte';
 	import VirtualList from '$components/VirtualList.svelte';
 	import { showToast } from '$kit/ui/toasts.svelte.ts';
+	import { detectPlatform, formatShortcut } from '$kit/desktop/shortcuts.ts';
 
 	let text = $state('Notes for Saturday');
 	let amount = $state(123456);
@@ -83,19 +84,20 @@
 			run: () => showToast('Add a row', { tone: 'info' })
 		}
 	];
+	const plat = detectPlatform();
 	const shortcuts = [
 		{
 			scope: 'global',
 			rows: [
-				{ keys: '⌘K', label: 'Command palette' },
-				{ keys: '⌘/', label: 'Keyboard' }
+				{ keys: formatShortcut('mod+k', plat), label: 'Command palette' },
+				{ keys: formatShortcut('mod+/', plat), label: 'Keyboard' }
 			]
 		},
 		{
 			scope: 'screen',
 			rows: [
-				{ keys: '⌘1', label: 'Projects' },
-				{ keys: '⌘2', label: 'Settings' }
+				{ keys: formatShortcut('mod+1', plat), label: 'Projects' },
+				{ keys: formatShortcut('mod+2', plat), label: 'Settings' }
 			]
 		}
 	];

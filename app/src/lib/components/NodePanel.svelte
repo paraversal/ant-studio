@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import Button from './Button.svelte';
 	import Confirm from './Confirm.svelte';
 	import Dot from './Dot.svelte';
@@ -36,6 +36,7 @@
 		stampToken = 0,
 		onclose,
 		onsave,
+		onautosave,
 		ondelete,
 		onlink,
 		onunlink,
@@ -54,6 +55,7 @@
 		stampToken?: number;
 		onclose: () => void;
 		onsave: () => void;
+		onautosave?: () => void | Promise<unknown>;
 		ondelete: () => void;
 		onlink: (target: string, kind: string, note: string) => Promise<boolean>;
 		onunlink: (edge: EdgeDto) => void;
@@ -72,6 +74,39 @@
 	let lastStamp = 0;
 	let lastOpen = 0;
 	let linking = $state(false);
+	let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function clearSaveTimer(): void {
+		if (saveTimer !== null) {
+			clearTimeout(saveTimer);
+			saveTimer = null;
+		}
+	}
+
+	function scheduleAutoSave(): void {
+		if (mode !== 'edit') return;
+		clearSaveTimer();
+		if (!draft.title.trim()) return;
+		saveTimer = setTimeout(() => {
+			saveTimer = null;
+			if (mode === 'edit' && dirty && draft.title.trim()) {
+				void onautosave?.();
+			}
+		}, 500);
+	}
+
+	function flushAutoSave(): void {
+		clearSaveTimer();
+		if (mode !== 'edit') return;
+		if (!draft.title.trim()) {
+			localError = 'A title is required';
+			return;
+		}
+		localError = null;
+		if (dirty) void onautosave?.();
+	}
+
+	onDestroy(clearSaveTimer);
 
 	const chosen = $derived(kindOf(graph, draft.kind));
 	const selectedLinkKind = $derived(linkKind || graph.edgeKinds[0]?.slug || '');
@@ -93,6 +128,7 @@
 	$effect(() => {
 		if (openToken === lastOpen) return;
 		lastOpen = openToken;
+		clearSaveTimer();
 		linking = false;
 		target = null;
 		targetQuery = '';
@@ -117,15 +153,24 @@
 			draft.key = uniqueNodeKey(value, new Set(graph.nodes.map((node) => node.key)));
 		}
 		localError = null;
+		if (!value.trim() && mode === 'edit') clearSaveTimer();
+		else scheduleAutoSave();
 	}
 
 	function setKind(slug: string): void {
 		draft.kind = slug;
 		const kind = kindOf(graph, slug);
 		if (kind) draft.status = kind.defaultStatus;
+		if (mode === 'edit') {
+			clearSaveTimer();
+			void tick().then(() => {
+				if (draft.title.trim()) void onautosave?.();
+			});
+		}
 	}
 
 	function save(): void {
+		clearSaveTimer();
 		if (!draft.title.trim()) {
 			localError = 'A title is required';
 			titleInput?.focus();
@@ -163,6 +208,7 @@
 			confirmDelete = false;
 			return;
 		}
+		clearSaveTimer();
 		onclose();
 	}}
 >
@@ -179,6 +225,13 @@
 			aria-invalid={!!localError || error === 'A title is required'}
 			placeholder="Node title"
 			oninput={(event) => titleChanged(event.currentTarget.value)}
+			onblur={() => {
+				if (mode === 'edit') {
+					const trimmed = draft.title.trim();
+					if (trimmed) draft.title = trimmed;
+					flushAutoSave();
+				}
+			}}
 		/>
 	</Field>
 
@@ -196,7 +249,15 @@
 				value: status.id,
 				label: status.label
 			}))}
-			onchange={(value) => (draft.status = value)}
+			onchange={(value) => {
+				draft.status = value;
+				if (mode === 'edit') {
+					clearSaveTimer();
+					void tick().then(() => {
+						if (draft.title.trim()) void onautosave?.();
+					});
+				}
+			}}
 		/>
 	</div>
 	<div class="status-line">
@@ -210,7 +271,9 @@
 			bind:value={draft.body}
 			rows="3"
 			maxlength="20000"
-			placeholder="Add a note…"></textarea>
+			placeholder="Add a note…"
+			oninput={() => scheduleAutoSave()}
+			onblur={() => flushAutoSave()}></textarea>
 	</Field>
 
 	{#if mode === 'edit'}
@@ -360,18 +423,17 @@
 	{#snippet footer()}
 		{#if mode === 'edit'}
 			<Button variant="danger" onclick={() => (confirmDelete = true)}>Delete</Button>
+			<div class="spacer"></div>
+			{#if busy || (dirty && draft.title.trim())}
+				<span class="muted">Saving…</span>
+			{:else if !dirty}
+				<span class="muted">Saved</span>
+			{/if}
+		{:else}
+			<div class="spacer"></div>
+			{#if dirty}<span class="muted">Unsaved changes</span>{/if}
+			<Button variant="primary" {busy} shortcut="mod+enter" onclick={save}>Save</Button>
 		{/if}
-		<div class="spacer"></div>
-		{#if dirty}<span class="muted">Unsaved changes</span>{/if}
-		<Button
-			variant="primary"
-			{busy}
-			disabled={mode === 'edit' && !dirty}
-			shortcut="mod+enter"
-			onclick={save}
-		>
-			Save
-		</Button>
 	{/snippet}
 </Panel>
 

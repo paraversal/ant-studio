@@ -8,28 +8,70 @@ permissions:
   contents: write
 
 jobs:
-  draft:
-    runs-on: macos-14
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macos
+          - os: ubuntu-24.04
+            platform: linux
+    runs-on: ${{ matrix.os }}
+    env:
+      APPIMAGE_EXTRACT_AND_RUN: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev \
+            patchelf libxdo-dev build-essential
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
       - name: Install the pinned toolchain
         run: rustup show
-      - run: rustup target add x86_64-apple-darwin
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: bun install --frozen-lockfile
-      - run: bun run release --no-tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: Create a draft release with the DMG
+      - name: Build and verify macOS DMG
+        if: runner.os == 'macOS'
+        run: bun run release --no-tag
+      - name: Build Linux bundles
+        if: runner.os == 'Linux'
+        run: bun run bundle
+      - name: Package ant CLI binary
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            target/release-dmg/*.dmg target/release-dmg/*.sha256 \
+          bun run cli:build
+          version=$(cargo pkgid -p ant-center-cli); version=${version##*[@#]}
+          mkdir -p target/release-cli
+          tar -czf "target/release-cli/ant-${version}-${{ matrix.platform }}-$(uname -m).tar.gz" -C target/release ant
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            target/release-dmg/*
+            target/release-linux/*
+            target/release-cli/*
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create a draft release
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --draft --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

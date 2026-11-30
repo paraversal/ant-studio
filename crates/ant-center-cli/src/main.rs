@@ -948,16 +948,99 @@ fn open_app() -> Result<Value, AppError> {
             retryable: false,
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
+        if let Some(binary) = find_linux_desktop_binary() {
+            std::process::Command::new(&binary)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(AppError::internal)?;
+            return Ok(json!({
+                "opened": true,
+                "app": "Ant Studio",
+                "binary": binary.display().to_string(),
+            }));
+        }
+        let bundle_candidates = [
+            Path::new("target/release/bundle/appimage"),
+            Path::new("target/release/bundle/deb"),
+        ];
+        if let Some(bundle) = bundle_candidates
+            .into_iter()
+            .find(|candidate| candidate.exists())
+        {
+            return Err(AppError {
+                code: ErrorCode::NotFound,
+                message: format!(
+                    "Ant Studio is not installed; bundle found at {} (install it or run `bun run dev`)",
+                    bundle.display()
+                ),
+                details: None,
+                retryable: false,
+            });
+        }
         Err(AppError {
             code: ErrorCode::NotFound,
-            message: "Ant Studio desktop launcher is only bundled for macOS; run `bun run dev`"
-                .to_string(),
+            message:
+                "Ant Studio (`ant-center`) is not installed on PATH; install a bundle (`bun run bundle`) or run `bun run dev`"
+                    .to_string(),
             details: None,
             retryable: false,
         })
     }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Err(AppError {
+            code: ErrorCode::NotFound,
+            message:
+                "Ant Studio desktop launcher is only bundled for macOS and Linux; run `bun run dev`"
+                    .to_string(),
+            details: None,
+            retryable: false,
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn find_linux_desktop_binary() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let is_exec = |path: &Path| -> bool {
+        path.is_file()
+            && fs::metadata(path)
+                .map(|meta| meta.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false)
+    };
+
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("ant-center");
+        if is_exec(&sibling) {
+            return Some(sibling);
+        }
+    }
+
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("ant-center");
+            if is_exec(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+
+    let home_bin = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(|home| std::path::PathBuf::from(home).join(".local/bin/ant-center"));
+    let fallbacks = [
+        home_bin,
+        Some(std::path::PathBuf::from("/usr/local/bin/ant-center")),
+        Some(std::path::PathBuf::from("/usr/bin/ant-center")),
+    ];
+    fallbacks.into_iter().flatten().find(|path| is_exec(path))
 }
 
 fn resolve(service: &Service, explicit: &Option<String>) -> Result<String, AppError> {

@@ -29,23 +29,51 @@ pub fn data_dir() -> Result<PathBuf, String> {
 fn data_dir_with(
     get: impl Fn(&str) -> Result<String, std::env::VarError>,
 ) -> Result<PathBuf, String> {
+    let os = if cfg!(target_os = "macos") {
+        OsKind::Macos
+    } else if cfg!(windows) {
+        OsKind::Windows
+    } else {
+        OsKind::Unix
+    };
+    data_dir_for(os, get)
+}
+
+#[derive(Clone, Copy)]
+enum OsKind {
+    Macos,
+    Windows,
+    Unix,
+}
+
+fn data_dir_for(
+    os: OsKind,
+    get: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> Result<PathBuf, String> {
     if let Ok(path) = get("ANT_CENTER_DATA_DIR") {
         let path = path.trim().to_string();
         if !path.is_empty() {
             return Ok(PathBuf::from(path));
         }
     }
+    if matches!(os, OsKind::Unix)
+        && let Ok(xdg) = get("XDG_DATA_HOME")
+    {
+        let xdg = xdg.trim();
+        if !xdg.is_empty() {
+            return Ok(PathBuf::from(xdg).join("ant-center"));
+        }
+    }
     let home = get("HOME")
         .or_else(|_| get("USERPROFILE"))
         .map_err(|_| "HOME is not set; set ANT_CENTER_DATA_DIR".to_string())?;
-    #[cfg(target_os = "macos")]
-    let base = PathBuf::from(home)
-        .join("Library")
-        .join("Application Support");
-    #[cfg(windows)]
-    let base = PathBuf::from(&home).join("AppData").join("Local");
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let base = PathBuf::from(&home).join(".local").join("share");
+    let base = match os {
+        OsKind::Macos => PathBuf::from(home)
+            .join("Library")
+            .join("Application Support"),
+        OsKind::Windows => PathBuf::from(home).join("AppData").join("Local"),
+        OsKind::Unix => PathBuf::from(home).join(".local").join("share"),
+    };
     Ok(base.join("ant-center"))
 }
 
@@ -119,6 +147,36 @@ mod tests {
         })
         .unwrap();
         assert_eq!(resolved, PathBuf::from("/tmp/ant-center-test"));
+    }
+
+    #[test]
+    fn data_dir_resolves_macos_and_linux_xdg() {
+        let mac = data_dir_for(OsKind::Macos, |key| match key {
+            "HOME" => Ok("/Users/ada".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap();
+        assert_eq!(
+            mac,
+            PathBuf::from("/Users/ada/Library/Application Support/ant-center")
+        );
+
+        let linux_default = data_dir_for(OsKind::Unix, |key| match key {
+            "HOME" => Ok("/home/ada".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap();
+        assert_eq!(
+            linux_default,
+            PathBuf::from("/home/ada/.local/share/ant-center")
+        );
+
+        let linux_xdg = data_dir_for(OsKind::Unix, |key| match key {
+            "XDG_DATA_HOME" => Ok("/var/lib/xdg".to_string()),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap();
+        assert_eq!(linux_xdg, PathBuf::from("/var/lib/xdg/ant-center"));
     }
 
     #[test]

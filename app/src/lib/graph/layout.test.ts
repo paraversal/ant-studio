@@ -347,4 +347,99 @@ describe('dependency cascade', () => {
 		expect(result.panes['empty-phase']).toBeUndefined();
 		expect(result.unlinked).toEqual(['empty-phase']);
 	});
+
+	it('separates disconnected hard components into distinct vertical bands', () => {
+		const result = layout(
+			[node('a1'), node('a2'), node('a3'), node('b1'), node('b2')],
+			[edge('a1', 'a2', 'blocks', 1), edge('a2', 'a3', 'blocks', 2), edge('b1', 'b2', 'blocks', 3)]
+		);
+		const bandABottom = Math.max(
+			result.positions.a1!.y + result.sizes.a1!.height,
+			result.positions.a2!.y + result.sizes.a2!.height,
+			result.positions.a3!.y + result.sizes.a3!.height
+		);
+		const bandBTop = Math.min(result.positions.b1!.y, result.positions.b2!.y);
+		expect(bandBTop).toBeGreaterThan(bandABottom);
+	});
+
+	it('untangles crossed two-layer edges via barycenter sweeps', () => {
+		// Create two independent parallel chains in one component via a shared sink:
+		// x1 -> y2 -> z, x2 -> y1 -> z
+		const result = layout(
+			[node('x1'), node('x2'), node('y1'), node('y2'), node('z', 'release')],
+			[
+				edge('x1', 'y2', 'blocks', 1),
+				edge('x2', 'y1', 'blocks', 2),
+				edge('y1', 'z', 'blocks', 3),
+				edge('y2', 'z', 'blocks', 4)
+			],
+			'z'
+		);
+		const xOrder = result.positions.x1!.y < result.positions.x2!.y;
+		const yOrder = result.positions.y2!.y < result.positions.y1!.y;
+		expect(xOrder).toBe(yOrder);
+	});
+
+	it('places a soft-only node adjacent to its neighbor rather than at the column bottom', () => {
+		// Col 1 has a tall stack (t0 above t1 above t2) where t0 is at the top.
+		// A soft node attached to t0 should sit near t0, not below t2.
+		const result = layout(
+			[node('root'), node('t0'), node('t1'), node('t2'), node('v2', 'release'), node('note')],
+			[
+				edge('root', 't0', 'blocks', 1),
+				edge('root', 't1', 'blocks', 2),
+				edge('root', 't2', 'blocks', 3),
+				edge('t0', 'v2', 'blocks', 4),
+				edge('t1', 'v2', 'blocks', 5),
+				edge('t2', 'v2', 'blocks', 6),
+				edge('note', 't0', 'relates-to', 7)
+			],
+			'v2'
+		);
+		expect(result.positions.note!.x).toBe(result.positions.t0!.x);
+		expect(result.positions.note!.y).toBeLessThan(result.positions.t2!.y);
+	});
+
+	it('centers narrow children inside a wider phase pane header', () => {
+		const phase: KindDto = {
+			id: 3,
+			slug: 'phase',
+			label: 'Phase',
+			icon: 'layers',
+			statuses,
+			defaultStatus: 'todo',
+			position: 2
+		};
+		const contains: EdgeKindDto = { ...solid, slug: 'contains', label: 'contains' };
+		const p = { ...node('p', 'phase'), title: 'Long Phase Title Here' };
+		const c = { ...node('c'), title: 'Hi' };
+		const result = layoutGraph(
+			{
+				nodes: [p, c],
+				edges: [edge('p', 'c', 'contains', 1)],
+				kinds: [task, phase],
+				edgeKinds: [solid, contains],
+				free: false,
+				useManual: false
+			},
+			null
+		);
+		const pane = result.panes.p!;
+		const childX = result.positions.c!.x;
+		const leftGap = childX - pane.x;
+		const rightGap = pane.x + pane.width - (childX + result.sizes.c!.width);
+		expect(Math.abs(leftGap - rightGap)).toBeLessThanOrEqual(1);
+	});
+
+	it('uses uniform row heights in the unlinked grid when row 0 contains a tall card', () => {
+		const tall = {
+			...node('u0'),
+			title: 'A very long unlinked node title that wraps across multiple lines in the card'
+		};
+		const shorts = ['u1', 'u2', 'u3', 'u4'].map((k) => node(k));
+		const result = layout([tall, ...shorts], []);
+		const row0Bottom = result.positions.u0!.y + result.sizes.u0!.height;
+		expect(result.positions.u3!.y).toBeGreaterThan(row0Bottom);
+		expect(result.positions.u4!.y).toBe(result.positions.u3!.y);
+	});
 });
