@@ -1,19 +1,40 @@
 # Ant Studio
 
 A local development center for one person's apps. Every project gets a typed, directed
-graph of milestones, gates, spikes, tasks, decisions, releases and notes. The window and
-the `ant` CLI read and write the same SQLite database.
+graph of phases, milestones, gates, spikes, tasks, decisions, releases and notes. The
+window and the `ant` CLI read and write the same SQLite database.
 
 There are **no deadlines** in Ant Studio: no start or due dates, no calendar and no
 overdue state. Nodes have a kind, a status, a body and optional graph position; directed
 edges carry the dependency story. Audit timestamps are recorded, not scheduled.
 
-The window opens on all projects and each project gets a graph workspace: a dependency
-cascade with the release as the sink, a complete list alternative, a node inspector, a
-kinds editor and client-side filters. A CLI write reloads an open graph without losing a
-draft.
+The window opens on the portfolio overview — active and attention counts, **Needs
+attention**, **Recent** activity across projects, and **Add from folder** — and each
+project opens into a graph workspace: Phase Panes (`contains`), a folded cascade layout or
+free drag layout, a complete list alternative, a node inspector with **Last changes**, a
+kinds editor, client-side filters and a global `⌘K` palette. A CLI write reloads an open
+graph within 1.5 s without losing a dirty draft.
 
-## Run
+## Install and first run
+
+Build the universal macOS app bundle (`.app` and `.dmg` in `target/release-dmg/`) and
+install the `ant` executable (`~/.local/bin/ant`):
+
+```sh
+bun install
+bun run bundle       # writes target/release-dmg/ant-center-0.1.0.dmg
+bun run cli:install  # builds release `ant` and links ~/.local/bin/ant
+```
+
+Drag **Ant Studio.app** from the mounted `.dmg` (or `target/universal-apple-darwin/release/bundle/macos/Ant Studio.app`) into `/Applications`, then open it or run `ant open` from a terminal. Because the app and CLI use the same data directory, install order does not matter.
+
+To remove the CLI symlink later:
+
+```sh
+bun run cli:uninstall
+```
+
+## Development
 
 ```sh
 bun install
@@ -23,22 +44,39 @@ bun run verify       # the gate
 ```
 
 The data directory is `~/Library/Application Support/ant-center` on macOS; set
-`ANT_CENTER_DATA_DIR` to use another directory. The database is `ant.db`; `bun run
-dev:browser` uses `.dev-data/` so UI work does not touch the real graph.
+`ANT_CENTER_DATA_DIR` to use another directory. Run `ant path` to print the active
+folder and database path. `bun run dev:browser` uses `.dev-data/` so UI work does not
+touch the real graph.
 
 ## CLI
 
 ```sh
-cargo build -p ant-center-cli
 ant init --name "Lancelot"
-ant node set v2-schema --kind milestone --title "v2 schema" --status active
-ant edge add export-json v2-schema --kind depends-on
+ant node set v1-schema --kind milestone --title "v1 schema" --status active
+ant edge add export-json v1-schema --kind depends-on
 ant next --json
+ant backup
+ant export --out ant-export.json
+ant import ant-export.json --replace --yes
 ```
 
-See [`docs/CLI.md`](docs/CLI.md) for the commands and envelope, and
-[`docs/MODEL.md`](docs/MODEL.md) for the graph. `ant --agent-help` is the contract an agent
-loads first.
+See [`docs/CLI.md`](docs/CLI.md) for commands and JSON envelopes,
+[`docs/MODEL.md`](docs/MODEL.md) for the graph model and backups/restore, and
+[`skills/ant/SKILL.md`](skills/ant/SKILL.md) for the agent workflow. `ant --agent-help`
+and `ant schema --json` are the machine contract an agent loads first.
+
+## Backups and restore
+
+The app automatically writes a SQLite snapshot under `backups/` (`ant-<UTC>.db`, keeping
+the 7 newest) whenever the latest backup is older than 24 hours, before schema
+migrations, before deleting a project, before `ant import`, or on `ant backup`. Check
+**Settings** in the app to see the exact backups directory.
+
+To restore from a backup file:
+
+1. Quit **Ant Studio** completely.
+2. Move `ant.db`, `ant.db-wal`, and `ant.db-shm` aside in the data directory.
+3. Copy the chosen `backups/ant-<UTC>.db` file to `ant.db` and reopen **Ant Studio**.
 
 ## Docs
 
@@ -46,6 +84,7 @@ loads first.
 - [`docs/design/`](docs/design/) — the look, the principles and the exploration.
 - [`docs/plans/ant-center-v1/`](docs/plans/ant-center-v1/) — the build plan and decisions.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — what was chosen and why.
+- [`CHANGELOG.md`](CHANGELOG.md) — release notes.
 
 `app/src/lib/kit/`, `crates/kit-*`, `docs/design/principles/` and the copied token files
 are library code from kit. Fix them in kit and run `kit update`; do not edit them here.

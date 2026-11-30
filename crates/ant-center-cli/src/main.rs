@@ -14,7 +14,7 @@ use ant_center_core::{
     EdgeStyle, Status, Tone, default_edge_kinds, default_node_kinds, slugify, validate_slug,
 };
 use ant_center_platform::SystemClock;
-use ant_center_service::{NodeFilter, NodePatch, Service, StatusDto};
+use ant_center_service::{ExportDocument, NodeFilter, NodePatch, Service, StatusDto};
 use clap::{Args, Parser, Subcommand};
 use kit_ipc::{AppError, ErrorCode};
 use serde_json::{Value, json};
@@ -28,20 +28,22 @@ CONVENTIONS
 - A project is a repo. Run `ant init` inside it; it is idempotent.
 - Nodes are keyed by lowercase slugs unique in their project. Use `ant node set`
   for an idempotent upsert; `ant node add` refuses an existing key.
-- Kinds and statuses belong to the project. Use the project's kinds before adding one.
-- Edges are directed. `blocks` goes from the blocker to the blocked node;
-  `depends-on` goes from the dependent to what it needs.
+- Kinds and statuses belong to the project. Use the project's kinds before adding one;
+  mention any new kind in your reply.
+- Update statuses instead of duplicating nodes.
+- Edges are directed and added only for a real constraint, containment or evidence trail:
+  `blocks` goes from blocker to blocked; `depends-on` goes from dependent to dependency.
 - There are no deadlines. Do not add due or start dates; use status and edges.
-- Pass `--actor agent:<name>` (or set ANT_ACTOR) and report the keys you changed.
-- Never mass-delete. `ant project rm` and `ant node rm` need --yes.
+- Pass `--actor agent:<name>` (or set ANT_ACTOR) and report the keys you created or changed.
+- Never mass-delete. `ant project rm`, `ant node rm` and `ant import --replace` need --yes.
 
 EXAMPLES
   ant init --name "Example"
-  ant node set v2-schema --kind milestone --title "v2 schema" --status active
+  ant node set v1-schema --kind milestone --title "v1 schema" --status active
   ant node set spike-layout --kind spike --title "Graph layout" --status exploring
   ant node set decision-layout --kind decision --title "Layered layout" --status proposed
   ant edge add spike-layout decision-layout --kind informs --note "settles the layer pass"
-  ant edge add decision-layout v2-schema --kind blocks
+  ant edge add v1-schema decision-layout --kind depends-on
   ant node status decision-layout accepted
   ant next --json
 "#;
@@ -97,6 +99,14 @@ enum Command {
     Log(LogArgs),
     /// Data health.
     Doctor,
+    /// Write a consistent SQLite backup (keeps 7 newest in backups/).
+    Backup(BackupArgs),
+    /// Export projects, kinds, nodes and edges as versioned JSON.
+    Export(ExportArgs),
+    /// Replace current data from an exported JSON document.
+    Import(ImportArgs),
+    /// Open or focus the Ant Studio desktop app.
+    Open,
     /// Data directory and database path.
     Path,
     /// Machine-readable schema and defaults.
@@ -330,6 +340,32 @@ struct LogArgs {
     limit: i64,
 }
 
+#[derive(Args, Debug)]
+struct BackupArgs {
+    /// Destination file (defaults to backups/ant-<UTC>.db in the data directory).
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct ExportArgs {
+    /// Destination JSON file (defaults to stdout).
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct ImportArgs {
+    /// JSON file created by `ant export` (or `-` for stdin).
+    file: PathBuf,
+    /// Replace existing database contents cleanly in one transaction.
+    #[arg(long)]
+    replace: bool,
+    /// Confirm replacing existing data.
+    #[arg(long)]
+    yes: bool,
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.agent_help {
@@ -369,12 +405,15 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<Value, AppError> {
+    let command = cli.command.unwrap_or(Command::Status);
+    if matches!(command, Command::Open) {
+        return open_app();
+    }
     let data_dir = match cli.data_dir {
         Some(dir) => dir,
         None => ant_center_platform::data_dir().map_err(AppError::internal)?,
     };
     let service = Service::open(&data_dir, Arc::new(SystemClock))?;
-    let command = cli.command.unwrap_or(Command::Status);
     let actor = cli.actor.as_str();
     match command {
         Command::Init(args) => init(&service, &data_dir, args, actor),
@@ -407,6 +446,48 @@ fn run(cli: Cli) -> Result<Value, AppError> {
             Ok(json!(service.events(slug.as_deref(), args.limit)?))
         }
         Command::Doctor => Ok(json!(service.doctor()?)),
+        Command::Backup(args) => Ok(json!(service.backup(args.out.as_deref())?)),
+        Command::Export(args) => {
+            let slug = match cli.project.as_deref() {
+                Some(explicit) => Some(resolve(&service, &Some(explicit.to_string()))?),
+                None => None,
+            };
+            let document = service.export(slug.as_deref())?;
+            if let Some(out) = args.out {
+                if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    fs::create_dir_all(parent).map_err(AppError::internal)?;
+                }
+                let encoded =
+                    serde_json::to_string_pretty(&document).map_err(AppError::internal)?;
+                fs::write(&out, format!("{encoded}\n")).map_err(AppError::internal)?;
+                let nodes: usize = document.projects.iter().map(|p| p.nodes.len()).sum();
+                let edges: usize = document.projects.iter().map(|p| p.edges.len()).sum();
+                return Ok(json!({
+                    "out": out,
+                    "projects": document.projects.len(),
+                    "nodes": nodes,
+                    "edges": edges,
+                }));
+            }
+            Ok(json!(document))
+        }
+        Command::Import(args) => {
+            if !args.replace || !args.yes {
+                return Err(validation(
+                    "import requires --replace --yes because it replaces existing data",
+                ));
+            }
+            let raw = read_body(&args.file)?;
+            let document: ExportDocument = serde_json::from_str(&raw)
+                .map_err(|error| validation(format!("invalid export JSON: {error}")))?;
+            Ok(json!(service.import(
+                &document,
+                args.replace,
+                args.yes,
+                actor
+            )?))
+        }
+        Command::Open => unreachable!(),
         Command::Path => Ok(json!({
             "dataDir": service.data_dir(),
             "database": service.database_path(),
@@ -551,7 +632,9 @@ fn project(
                     );
                     io::stderr().flush().map_err(AppError::internal)?;
                     let mut answer = String::new();
-                    io::stdin().read_line(&mut answer).map_err(AppError::internal)?;
+                    io::stdin()
+                        .read_line(&mut answer)
+                        .map_err(AppError::internal)?;
                     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
                 };
                 if confirmed {
@@ -809,16 +892,72 @@ fn schema(service: &Service, data_dir: &Path) -> Value {
         "dataDir": data_dir,
         "commands": [
             "init", "project", "kind", "edge-kind", "node", "edge", "graph",
-            "status", "next", "log", "doctor", "path", "schema"
+            "status", "next", "log", "doctor", "backup", "export", "import",
+            "open", "path", "schema"
         ],
         "defaults": { "kinds": node_kinds, "edgeKinds": edge_kinds },
         "examples": [
             "ant init --name \"Example\"",
-            "ant node set v2-schema --kind milestone --title \"v2 schema\" --status active",
-            "ant edge add export-json v2-schema --kind depends-on",
+            "ant node set v1-schema --kind milestone --title \"v1 schema\" --status active",
+            "ant node set spike-layout --kind spike --title \"Graph layout\" --status exploring",
+            "ant node set decision-layout --kind decision --title \"Layered layout\" --status proposed",
+            "ant edge add spike-layout decision-layout --kind informs --note \"settles the layer pass\"",
+            "ant edge add v1-schema decision-layout --kind depends-on",
+            "ant node status decision-layout accepted",
             "ant next --json"
         ]
     })
+}
+
+fn open_app() -> Result<Value, AppError> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = std::process::Command::new("open")
+            .args(["-a", "Ant Studio"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(AppError::internal)?;
+        if status.success() {
+            return Ok(json!({ "opened": true, "app": "Ant Studio" }));
+        }
+        let bundle_candidates = [
+            Path::new("target/universal-apple-darwin/release/bundle/macos/Ant Studio.app"),
+            Path::new("target/release/bundle/macos/Ant Studio.app"),
+        ];
+        if let Some(bundle) = bundle_candidates
+            .into_iter()
+            .find(|candidate| candidate.exists())
+        {
+            return Err(AppError {
+                code: ErrorCode::NotFound,
+                message: format!(
+                    "Ant Studio is not installed in Applications; bundle found at {} (install with `bun run bundle -- --install` or run `bun run dev`)",
+                    bundle.display()
+                ),
+                details: None,
+                retryable: false,
+            });
+        }
+        Err(AppError {
+            code: ErrorCode::NotFound,
+            message:
+                "Ant Studio is not installed in Applications; run `bun run bundle` or `bun run dev`"
+                    .to_string(),
+            details: None,
+            retryable: false,
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(AppError {
+            code: ErrorCode::NotFound,
+            message: "Ant Studio desktop launcher is only bundled for macOS; run `bun run dev`"
+                .to_string(),
+            details: None,
+            retryable: false,
+        })
+    }
 }
 
 fn resolve(service: &Service, explicit: &Option<String>) -> Result<String, AppError> {

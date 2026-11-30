@@ -5,13 +5,18 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::UNIX_EPOCH;
 
 use ant_center_core::{
     CoreError, EdgeStyle, NodeKey, Slug, Status, Tone, default_edge_kinds, default_node_kinds,
-    slugify, validate_body, validate_coordinates, validate_kind, validate_status, validate_title,
+    format_utc_rfc3339, parse_utc_compact, slugify, validate_body, validate_coordinates,
+    validate_kind, validate_status, validate_title,
 };
 use ant_center_platform::Clock;
-use ant_center_store::{NewNode, NewProject, Store, StoreError};
+use ant_center_store::{
+    BACKUP_KEEP_COUNT, ImportEdgeKindRecord, ImportEdgeRecord, ImportKindRecord, ImportNodeRecord,
+    ImportProjectRecord, NewNode, NewProject, Store, StoreError, next_backup_path, prune_backups,
+};
 use kit_ipc::{AppError, ErrorCode};
 use kit_themes::{ThemeDirs, ThemeIndex};
 use serde::{Deserialize, Serialize};
@@ -19,6 +24,8 @@ use serde::{Deserialize, Serialize};
 pub const DATABASE_FILE: &str = "ant.db";
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const DAMAGED_SETTINGS_FILE: &str = "settings.damaged.json";
+pub const EXPORT_SCHEMA_VERSION: i64 = 1;
+const DAILY_BACKUP_INTERVAL_MS: i64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +90,110 @@ pub struct DiscoveredProjectDto {
     pub name: String,
     pub path: String,
     pub marker: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+    pub path: String,
+    pub created_at: i64,
+    pub pruned: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupsInfoDto {
+    pub dir: String,
+    pub database: String,
+    pub latest_path: Option<String>,
+    pub latest_at: Option<i64>,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportKind {
+    pub slug: String,
+    pub label: String,
+    pub icon: String,
+    pub statuses: Vec<StatusDto>,
+    pub default_status: String,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportEdgeKind {
+    pub slug: String,
+    pub label: String,
+    pub inverse_label: String,
+    pub style: String,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportNode {
+    pub key: String,
+    #[serde(alias = "kindSlug")]
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub status: String,
+    #[serde(default)]
+    pub x: Option<f64>,
+    #[serde(default)]
+    pub y: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportEdge {
+    #[serde(alias = "fromKey")]
+    pub from: String,
+    #[serde(alias = "toKey")]
+    pub to: String,
+    #[serde(alias = "kindSlug")]
+    pub kind: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportProject {
+    pub slug: String,
+    pub name: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived_at: Option<i64>,
+    pub kinds: Vec<ExportKind>,
+    pub edge_kinds: Vec<ExportEdgeKind>,
+    pub nodes: Vec<ExportNode>,
+    pub edges: Vec<ExportEdge>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportDocument {
+    pub schema_version: i64,
+    pub exported_at: String,
+    pub projects: Vec<ExportProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummaryDto {
+    pub projects: i64,
+    pub kinds: i64,
+    pub edge_kinds: i64,
+    pub nodes: i64,
+    pub edges: i64,
+    pub backup_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -269,7 +380,34 @@ impl Service {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, AppError> {
         fs::create_dir_all(data_dir).map_err(AppError::internal)?;
-        let store = Store::open(&data_dir.join(DATABASE_FILE)).map_err(store_error)?;
+        let db_path = data_dir.join(DATABASE_FILE);
+        let backups_dir = data_dir.join("backups");
+        let store = Store::open(&db_path).map_err(|error| match error {
+            StoreError::NewerSchema => AppError {
+                code: ErrorCode::InvalidState,
+                message: format!(
+                    "database at {} is newer than this app; update Ant Studio (backups: {})",
+                    display_path(&db_path),
+                    display_path(&backups_dir)
+                ),
+                details: None,
+                retryable: false,
+            },
+            StoreError::Database(db_error) => {
+                let _ = AppError::internal(db_error);
+                AppError {
+                    code: ErrorCode::Io,
+                    message: format!(
+                        "could not open database at {}; move ant.db aside and restore from backups in {}",
+                        display_path(&db_path),
+                        display_path(&backups_dir)
+                    ),
+                    details: None,
+                    retryable: false,
+                }
+            }
+            other => store_error(other),
+        })?;
         let started_at = clock.now_ms();
         Ok(Self {
             store,
@@ -279,6 +417,10 @@ impl Service {
             clock,
             started_at,
         })
+    }
+
+    pub fn backups_dir(&self) -> PathBuf {
+        self.data_dir.join("backups")
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -430,15 +572,243 @@ impl Service {
             return Err(validation("project delete needs explicit confirmation"));
         }
         let project = self.load_project(slug)?;
-        let backup = self
-            .data_dir
-            .join("backups")
-            .join(format!("ant-{}.db", self.now_ms()));
-        self.store.backup(&backup).map_err(store_error)?;
+        self.backup(None)?;
         let actor = normalize_actor(actor)?;
         self.store
             .delete_project(project.id, &actor, self.now_ms())
             .map_err(store_error)
+    }
+
+    pub fn backup(&self, out: Option<&Path>) -> Result<BackupDto, AppError> {
+        let now = self.now_ms();
+        match out {
+            Some(dest) => {
+                if dest.exists() {
+                    return Err(conflict(format!(
+                        "backup destination {} already exists",
+                        dest.display()
+                    )));
+                }
+                self.store.backup(dest).map_err(store_error)?;
+                Ok(BackupDto {
+                    path: dest.to_string_lossy().to_string(),
+                    created_at: now,
+                    pruned: 0,
+                })
+            }
+            None => {
+                let dir = self.backups_dir();
+                fs::create_dir_all(&dir).map_err(AppError::internal)?;
+                let dest = next_backup_path(&dir, now);
+                self.store.backup(&dest).map_err(store_error)?;
+                let pruned = prune_backups(&dir, BACKUP_KEEP_COUNT).map_err(store_error)?;
+                Ok(BackupDto {
+                    path: dest.to_string_lossy().to_string(),
+                    created_at: now,
+                    pruned: pruned as i64,
+                })
+            }
+        }
+    }
+
+    pub fn backups_info(&self) -> Result<BackupsInfoDto, AppError> {
+        let dir = self.backups_dir();
+        let files = list_backup_files(&dir)?;
+        let latest = files.last();
+        Ok(BackupsInfoDto {
+            dir: display_path(&dir),
+            database: display_path(&self.database_path()),
+            latest_path: latest.map(|(_, path)| display_path(path)),
+            latest_at: latest.map(|(at, _)| *at),
+            count: files.len() as i64,
+        })
+    }
+
+    pub fn ensure_daily_backup(&self) -> Result<Option<BackupDto>, AppError> {
+        let now = self.now_ms();
+        let files = list_backup_files(&self.backups_dir())?;
+        let needs_backup = match files.last() {
+            None => true,
+            Some((latest_at, _)) => now.saturating_sub(*latest_at) > DAILY_BACKUP_INTERVAL_MS,
+        };
+        if !needs_backup {
+            return Ok(None);
+        }
+        self.backup(None).map(Some)
+    }
+
+    pub fn export(&self, project_slug: Option<&str>) -> Result<ExportDocument, AppError> {
+        let home = home_dir_from_env();
+        self.export_with_home(project_slug, home.as_deref())
+    }
+
+    pub fn export_with_home(
+        &self,
+        project_slug: Option<&str>,
+        home: Option<&Path>,
+    ) -> Result<ExportDocument, AppError> {
+        let projects = match project_slug {
+            Some(slug) => vec![self.load_project(slug)?],
+            None => self.store.list_projects().map_err(store_error)?,
+        };
+        let mut out_projects = Vec::with_capacity(projects.len());
+        for project in projects {
+            let kinds = self.store.list_kinds(project.id).map_err(store_error)?;
+            let edge_kinds = self
+                .store
+                .list_edge_kinds(project.id)
+                .map_err(store_error)?;
+            let nodes = self.store.list_nodes(project.id).map_err(store_error)?;
+            let edges = self.store.list_edges(project.id).map_err(store_error)?;
+
+            let kind_by_id: HashMap<i64, String> = kinds
+                .iter()
+                .map(|kind| (kind.id, kind.slug.clone()))
+                .collect();
+            let edge_kind_by_id: HashMap<i64, String> = edge_kinds
+                .iter()
+                .map(|kind| (kind.id, kind.slug.clone()))
+                .collect();
+            let node_key_by_id: HashMap<i64, String> = nodes
+                .iter()
+                .map(|node| (node.id, node.key.clone()))
+                .collect();
+
+            out_projects.push(ExportProject {
+                slug: project.slug,
+                name: project.name,
+                path: project.path.map(|raw| contract_home(Path::new(&raw), home)),
+                description: project.description,
+                archived_at: project.archived_at,
+                kinds: kinds
+                    .into_iter()
+                    .map(|kind| ExportKind {
+                        slug: kind.slug,
+                        label: kind.label,
+                        icon: kind.icon,
+                        statuses: kind
+                            .statuses
+                            .iter()
+                            .map(|status| StatusDto {
+                                id: status.id.clone(),
+                                label: status.label.clone(),
+                                tone: match status.tone {
+                                    Tone::Neutral => "neutral",
+                                    Tone::Active => "active",
+                                    Tone::Warning => "warning",
+                                    Tone::Danger => "danger",
+                                    Tone::Done => "done",
+                                }
+                                .to_string(),
+                            })
+                            .collect(),
+                        default_status: kind.default_status,
+                        position: kind.position,
+                    })
+                    .collect(),
+                edge_kinds: edge_kinds
+                    .into_iter()
+                    .map(|kind| ExportEdgeKind {
+                        slug: kind.slug,
+                        label: kind.label,
+                        inverse_label: kind.inverse_label,
+                        style: match kind.style {
+                            EdgeStyle::Solid => "solid",
+                            EdgeStyle::Dashed => "dashed",
+                        }
+                        .to_string(),
+                        position: kind.position,
+                    })
+                    .collect(),
+                nodes: nodes
+                    .into_iter()
+                    .filter_map(|node| {
+                        let kind = kind_by_id.get(&node.kind_id)?.clone();
+                        Some(ExportNode {
+                            key: node.key,
+                            kind,
+                            title: node.title,
+                            body: node.body,
+                            status: node.status,
+                            x: node.x,
+                            y: node.y,
+                        })
+                    })
+                    .collect(),
+                edges: edges
+                    .into_iter()
+                    .filter_map(|edge| {
+                        let kind = edge_kind_by_id.get(&edge.kind_id)?.clone();
+                        let from = node_key_by_id.get(&edge.from_node_id)?.clone();
+                        let to = node_key_by_id.get(&edge.to_node_id)?.clone();
+                        Some(ExportEdge {
+                            from,
+                            to,
+                            kind,
+                            note: edge.note,
+                        })
+                    })
+                    .collect(),
+            });
+        }
+        Ok(ExportDocument {
+            schema_version: EXPORT_SCHEMA_VERSION,
+            exported_at: format_utc_rfc3339(self.now_ms()),
+            projects: out_projects,
+        })
+    }
+
+    pub fn import(
+        &self,
+        document: &ExportDocument,
+        replace: bool,
+        confirmed: bool,
+        actor: &str,
+    ) -> Result<ImportSummaryDto, AppError> {
+        let home = home_dir_from_env();
+        self.import_with_home(document, replace, confirmed, actor, home.as_deref())
+    }
+
+    pub fn import_with_home(
+        &self,
+        document: &ExportDocument,
+        replace: bool,
+        confirmed: bool,
+        actor: &str,
+        home: Option<&Path>,
+    ) -> Result<ImportSummaryDto, AppError> {
+        if !replace || !confirmed {
+            return Err(validation(
+                "import requires --replace --yes because it replaces current data",
+            ));
+        }
+        if document.schema_version != EXPORT_SCHEMA_VERSION {
+            return Err(validation(format!(
+                "unsupported export schemaVersion {} (supported: {EXPORT_SCHEMA_VERSION})",
+                document.schema_version
+            )));
+        }
+        let actor = normalize_actor(actor)?;
+        let records = validate_import_projects(&document.projects, home)?;
+
+        let total_kinds: i64 = records.iter().map(|p| p.kinds.len() as i64).sum();
+        let total_edge_kinds: i64 = records.iter().map(|p| p.edge_kinds.len() as i64).sum();
+        let total_nodes: i64 = records.iter().map(|p| p.nodes.len() as i64).sum();
+        let total_edges: i64 = records.iter().map(|p| p.edges.len() as i64).sum();
+
+        let backup = self.backup(None)?;
+        self.store
+            .replace_all(&records, &actor, self.now_ms())
+            .map_err(store_error)?;
+
+        Ok(ImportSummaryDto {
+            projects: records.len() as i64,
+            kinds: total_kinds,
+            edge_kinds: total_edge_kinds,
+            nodes: total_nodes,
+            edges: total_edges,
+            backup_path: backup.path,
+        })
     }
 
     pub fn kinds(&self, slug: &str) -> Result<Vec<KindDto>, AppError> {
@@ -1073,10 +1443,8 @@ impl Service {
         Ok(events
             .into_iter()
             .map(|event| {
-                let (project_slug, project_name) = by_id
-                    .get(&event.project_id)
-                    .cloned()
-                    .unwrap_or_default();
+                let (project_slug, project_name) =
+                    by_id.get(&event.project_id).cloned().unwrap_or_default();
                 EventDto {
                     id: event.id,
                     at: event.at,
@@ -1176,7 +1544,7 @@ impl Service {
                 marker: marker.to_string(),
             });
         }
-        candidates.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+        candidates.sort_by_key(|left| left.name.to_lowercase());
         Ok(candidates)
     }
 
@@ -1276,9 +1644,15 @@ impl Service {
 
     fn project_dto(&self, project: ant_center_core::Project) -> Result<ProjectDto, AppError> {
         let kinds = self.store.list_kinds(project.id).map_err(store_error)?;
-        let nodes = self.store.node_status_rows(project.id).map_err(store_error)?;
+        let nodes = self
+            .store
+            .node_status_rows(project.id)
+            .map_err(store_error)?;
         let edge_count = self.store.count_edges(project.id).map_err(store_error)?;
-        let last_event_at = self.store.latest_event_at(project.id).map_err(store_error)?;
+        let last_event_at = self
+            .store
+            .latest_event_at(project.id)
+            .map_err(store_error)?;
         let tone_by_kind_status: HashMap<(i64, &str), Tone> = kinds
             .iter()
             .flat_map(|kind| {
@@ -1808,6 +2182,8 @@ pub fn dispatch(
             Ok(json!(service.node_events(slug, key, limit)?))
         }
         "db_version" => Ok(json!(service.db_version()?)),
+        "backups_info" => Ok(json!(service.backups_info()?)),
+        "backup_create" => Ok(json!(service.backup(None)?)),
         "settings_get" => Ok(json!(service.get_settings()?)),
         "settings_set" => {
             let settings: SettingsDto =
@@ -1881,6 +2257,8 @@ pub const COMMANDS: &[&str] = &[
     "events_recent",
     "node_events",
     "db_version",
+    "backups_info",
+    "backup_create",
     "settings_get",
     "settings_set",
     "themes_list",
@@ -1888,12 +2266,9 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 fn repo_marker(dir: &Path) -> Option<&'static str> {
-    for marker in ["package.json", "Cargo.toml", "pyproject.toml", ".git"] {
-        if dir.join(marker).exists() {
-            return Some(marker);
-        }
-    }
-    None
+    ["package.json", "Cargo.toml", "pyproject.toml", ".git"]
+        .into_iter()
+        .find(|&marker| dir.join(marker).exists())
 }
 
 fn unique_slug(base: &str, used: &mut HashSet<String>) -> String {
@@ -1910,6 +2285,251 @@ fn unique_slug(base: &str, used: &mut HashSet<String>) -> String {
         }
     }
     base.to_string()
+}
+
+fn home_dir_from_env() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn display_path(path: &Path) -> String {
+    let home = home_dir_from_env();
+    contract_home(path, home.as_deref())
+}
+
+fn contract_home(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home {
+        let canonical_home = fs::canonicalize(home);
+        for candidate in std::iter::once(home).chain(canonical_home.as_deref().ok()) {
+            if path == candidate {
+                return "~".to_string();
+            }
+            if let Ok(rel) = path.strip_prefix(candidate) {
+                let parts: Vec<String> = rel
+                    .iter()
+                    .map(|part| part.to_string_lossy().to_string())
+                    .collect();
+                return if parts.is_empty() {
+                    "~".to_string()
+                } else {
+                    format!("~/{}", parts.join("/"))
+                };
+            }
+        }
+    }
+    path.to_string_lossy().to_string()
+}
+
+fn expand_home(raw: &str, home: Option<&Path>) -> String {
+    let trimmed = raw.trim();
+    if let Some(home) = home {
+        if trimmed == "~" {
+            return home.to_string_lossy().to_string();
+        }
+        if let Some(rest) = trimmed.strip_prefix("~/") {
+            return home.join(rest).to_string_lossy().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn list_backup_files(dir: &Path) -> Result<Vec<(i64, PathBuf)>, AppError> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir).map_err(AppError::internal)? {
+        let entry = entry.map_err(AppError::internal)?;
+        let path = entry.path();
+        if !path.extension().is_some_and(|ext| ext == "db") {
+            continue;
+        }
+        let parsed_ms = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.strip_prefix("ant-"))
+            .and_then(|rest| parse_utc_compact(rest.get(0..16)?));
+        let timestamp_ms = parsed_ms.unwrap_or_else(|| {
+            path.metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as i64)
+                .unwrap_or(0)
+        });
+        files.push((timestamp_ms, path));
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    Ok(files)
+}
+
+fn validate_import_projects(
+    projects: &[ExportProject],
+    home: Option<&Path>,
+) -> Result<Vec<ImportProjectRecord>, AppError> {
+    let mut seen_slugs = HashSet::new();
+    let mut seen_paths = HashSet::new();
+    let mut out = Vec::with_capacity(projects.len());
+
+    for project in projects {
+        let slug = Slug::parse(&project.slug).map_err(core_error)?;
+        if !seen_slugs.insert(slug.as_str().to_string()) {
+            return Err(conflict(format!(
+                "duplicate project slug {:?} in import",
+                slug.as_str()
+            )));
+        }
+        let name = validate_title(&project.name).map_err(core_error)?;
+        let description = validate_body(&project.description).map_err(core_error)?;
+        let expanded_path = project
+            .path
+            .as_deref()
+            .map(|raw| expand_home(raw, home))
+            .filter(|raw| !raw.is_empty());
+        if let Some(path) = &expanded_path
+            && !seen_paths.insert(path.clone())
+        {
+            return Err(conflict(format!(
+                "duplicate project path {path:?} in import"
+            )));
+        }
+
+        let mut kind_statuses: HashMap<String, Vec<Status>> = HashMap::new();
+        let mut kinds = Vec::with_capacity(project.kinds.len());
+        for kind in &project.kinds {
+            let k_slug = Slug::parse(&kind.slug).map_err(core_error)?;
+            let label = validate_title(&kind.label).map_err(core_error)?;
+            let statuses = core_statuses(&kind.statuses)?;
+            validate_kind(&statuses, &kind.default_status).map_err(core_error)?;
+            if kind_statuses.contains_key(k_slug.as_str()) {
+                return Err(conflict(format!(
+                    "duplicate node kind {:?} in project {:?}",
+                    k_slug.as_str(),
+                    slug.as_str()
+                )));
+            }
+            kind_statuses.insert(k_slug.as_str().to_string(), statuses.clone());
+            kinds.push(ImportKindRecord {
+                slug: k_slug.as_str().to_string(),
+                label,
+                icon: validate_title(&kind.icon).map_err(core_error)?,
+                statuses,
+                default_status: kind.default_status.clone(),
+                position: kind.position,
+            });
+        }
+
+        let mut edge_kind_slugs = HashSet::new();
+        let mut edge_kinds = Vec::with_capacity(project.edge_kinds.len());
+        for kind in &project.edge_kinds {
+            let e_slug = Slug::parse(&kind.slug).map_err(core_error)?;
+            let label = validate_title(&kind.label).map_err(core_error)?;
+            let inverse_label = validate_title(&kind.inverse_label).map_err(core_error)?;
+            let style = parse_style(&kind.style)?;
+            if !edge_kind_slugs.insert(e_slug.as_str().to_string()) {
+                return Err(conflict(format!(
+                    "duplicate edge kind {:?} in project {:?}",
+                    e_slug.as_str(),
+                    slug.as_str()
+                )));
+            }
+            edge_kinds.push(ImportEdgeKindRecord {
+                slug: e_slug.as_str().to_string(),
+                label,
+                inverse_label,
+                style,
+                position: kind.position,
+            });
+        }
+
+        let mut node_keys = HashSet::new();
+        let mut nodes = Vec::with_capacity(project.nodes.len());
+        for node in &project.nodes {
+            let key = NodeKey::parse(&node.key).map_err(core_error)?;
+            if !node_keys.insert(key.as_str().to_string()) {
+                return Err(conflict(format!(
+                    "duplicate node key {:?} in project {:?}",
+                    key.as_str(),
+                    slug.as_str()
+                )));
+            }
+            let statuses = kind_statuses.get(&node.kind).ok_or_else(|| {
+                not_found(format!(
+                    "node {:?} references unknown kind {:?}",
+                    key.as_str(),
+                    node.kind
+                ))
+            })?;
+            let title = validate_title(&node.title).map_err(core_error)?;
+            let body = validate_body(&node.body).map_err(core_error)?;
+            validate_status(statuses, &node.status).map_err(core_error)?;
+            validate_coordinates(node.x, node.y).map_err(core_error)?;
+            nodes.push(ImportNodeRecord {
+                key: key.as_str().to_string(),
+                kind: node.kind.clone(),
+                title,
+                body,
+                status: node.status.clone(),
+                x: node.x,
+                y: node.y,
+            });
+        }
+
+        let mut seen_edges = HashSet::new();
+        let mut edges = Vec::with_capacity(project.edges.len());
+        for edge in &project.edges {
+            if !edge_kind_slugs.contains(&edge.kind) {
+                return Err(not_found(format!(
+                    "edge references unknown kind {:?} in project {:?}",
+                    edge.kind,
+                    slug.as_str()
+                )));
+            }
+            if edge.from == edge.to {
+                return Err(validation("a node cannot link to itself"));
+            }
+            if !node_keys.contains(&edge.from) || !node_keys.contains(&edge.to) {
+                return Err(not_found(format!(
+                    "edge {} -> {} references a missing node in project {:?}",
+                    edge.from,
+                    edge.to,
+                    slug.as_str()
+                )));
+            }
+            let note = validate_body(&edge.note).map_err(core_error)?;
+            if !seen_edges.insert((edge.from.clone(), edge.to.clone(), edge.kind.clone())) {
+                return Err(conflict(format!(
+                    "duplicate edge {} -> {} ({}) in project {:?}",
+                    edge.from,
+                    edge.to,
+                    edge.kind,
+                    slug.as_str()
+                )));
+            }
+            edges.push(ImportEdgeRecord {
+                from: edge.from.clone(),
+                to: edge.to.clone(),
+                kind: edge.kind.clone(),
+                note,
+            });
+        }
+
+        out.push(ImportProjectRecord {
+            slug: slug.as_str().to_string(),
+            name,
+            path: expanded_path,
+            description,
+            archived_at: project.archived_at,
+            kinds,
+            edge_kinds,
+            nodes,
+            edges,
+        });
+    }
+
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -2163,7 +2783,9 @@ mod tests {
         fs::write(alpha.join("package.json"), "{}").unwrap();
         fs::write(beta.join("Cargo.toml"), "[package]").unwrap();
 
-        let candidates = service.discover_projects(workspace.to_str().unwrap()).unwrap();
+        let candidates = service
+            .discover_projects(workspace.to_str().unwrap())
+            .unwrap();
         assert_eq!(candidates.len(), 2);
         assert_eq!(candidates[0].slug, "alpha-app");
         assert_eq!(candidates[0].marker, "package.json");
@@ -2180,7 +2802,9 @@ mod tests {
             .unwrap();
         assert!(created.last_event_at.is_some());
 
-        let remaining = service.discover_projects(workspace.to_str().unwrap()).unwrap();
+        let remaining = service
+            .discover_projects(workspace.to_str().unwrap())
+            .unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].slug, "beta");
 
@@ -2204,5 +2828,189 @@ mod tests {
         assert_eq!(history[0].actor, "agent:test");
         assert_eq!(history[0].action, "status");
         assert_eq!(history[1].summary, "created milestone v1");
+    }
+
+    #[test]
+    fn export_import_round_trip_and_newer_schema_refusal() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path().join("home");
+        let repo = home.join("projects").join("lancelot");
+        fs::create_dir_all(&repo).unwrap();
+
+        let source_service = Service::open_with(
+            &dir.path().join("src-data"),
+            ThemeDirs {
+                themes: dir.path().join("themes"),
+                state: dir.path().join("state"),
+            },
+            Arc::new(FixedClock(1_700_000_000_000)),
+        )
+        .unwrap();
+
+        source_service
+            .create_project(
+                "lancelot",
+                "Lancelot",
+                Some(repo.to_str().unwrap()),
+                "Workspace notes",
+                "cli",
+            )
+            .unwrap();
+        source_service
+            .create_kind(
+                "lancelot",
+                "experiment",
+                "Experiment",
+                "flask-conical",
+                &[
+                    Status {
+                        id: "idea".to_string(),
+                        label: "Idea".to_string(),
+                        tone: Tone::Neutral,
+                    },
+                    Status {
+                        id: "running".to_string(),
+                        label: "Running".to_string(),
+                        tone: Tone::Active,
+                    },
+                ],
+                "idea",
+                12,
+                "cli",
+            )
+            .unwrap();
+        source_service
+            .node_set(
+                "lancelot",
+                "exp-1",
+                &NodePatch {
+                    kind: Some("experiment".to_string()),
+                    title: Some("Experiment 1".to_string()),
+                    body: Some("line 1\nline 2".to_string()),
+                    status: Some("running".to_string()),
+                    x: Some(120.5),
+                    y: Some(240.25),
+                },
+                "cli",
+            )
+            .unwrap();
+        source_service
+            .node_set(
+                "lancelot",
+                "gate-1",
+                &NodePatch {
+                    kind: Some("gate".to_string()),
+                    title: Some("Gate 1".to_string()),
+                    x: Some(360.0),
+                    y: Some(240.25),
+                    ..NodePatch::default()
+                },
+                "cli",
+            )
+            .unwrap();
+        source_service
+            .edge_add(
+                "lancelot",
+                "gate-1",
+                "exp-1",
+                "validates",
+                "checks exp",
+                "cli",
+            )
+            .unwrap();
+
+        let doc = source_service.export_with_home(None, Some(&home)).unwrap();
+        assert_eq!(doc.schema_version, EXPORT_SCHEMA_VERSION);
+        assert_eq!(doc.exported_at, "2023-11-14T22:13:20Z");
+        assert_eq!(doc.projects[0].path.as_deref(), Some("~/projects/lancelot"));
+
+        let target_service = Service::open_with(
+            &dir.path().join("dst-data"),
+            ThemeDirs {
+                themes: dir.path().join("themes"),
+                state: dir.path().join("state"),
+            },
+            Arc::new(FixedClock(1_700_000_005_000)),
+        )
+        .unwrap();
+        // Seed something first to confirm replace replaces and creates a backup.
+        target_service
+            .create_project("old", "Old", None, "", "cli")
+            .unwrap();
+
+        // Refuses missing --replace/--yes.
+        assert!(
+            target_service
+                .import_with_home(&doc, false, true, "cli", Some(&home))
+                .is_err()
+        );
+        assert!(
+            target_service
+                .import_with_home(&doc, true, false, "cli", Some(&home))
+                .is_err()
+        );
+
+        // Refuses newer schemaVersion.
+        let mut newer = doc.clone();
+        newer.schema_version = EXPORT_SCHEMA_VERSION + 1;
+        let err = target_service
+            .import_with_home(&newer, true, true, "cli", Some(&home))
+            .unwrap_err();
+        assert!(err.message.contains("2"));
+
+        let summary = target_service
+            .import_with_home(&doc, true, true, "cli", Some(&home))
+            .unwrap();
+        assert_eq!(summary.projects, 1);
+        assert_eq!(summary.nodes, 2);
+        assert_eq!(summary.edges, 1);
+        assert!(Path::new(&summary.backup_path).exists());
+
+        assert!(target_service.project("old").is_err());
+        let restored = target_service.graph("lancelot").unwrap();
+        assert_eq!(
+            restored.project.path.as_deref(),
+            Some(repo.to_str().unwrap())
+        );
+        assert_eq!(restored.nodes.len(), 2);
+        assert_eq!(restored.edges.len(), 1);
+        let exp = restored.nodes.iter().find(|n| n.key == "exp-1").unwrap();
+        assert_eq!(exp.body, "line 1\nline 2");
+        assert_eq!(exp.x, Some(120.5));
+        assert_eq!(exp.y, Some(240.25));
+        assert_eq!(restored.edges[0].note, "checks exp");
+    }
+
+    #[test]
+    fn daily_backup_runs_when_missing_or_stale_and_skips_when_recent() {
+        let dir = TempDir::new().unwrap();
+        let data = dir.path().join("data");
+        let themes = dir.path().join("themes");
+        let state = dir.path().join("state");
+        fs::create_dir_all(&themes).unwrap();
+        fs::create_dir_all(&state).unwrap();
+
+        let s1 = Service::open_with(
+            &data,
+            ThemeDirs {
+                themes: themes.clone(),
+                state: state.clone(),
+            },
+            Arc::new(FixedClock(1_700_000_000_000)),
+        )
+        .unwrap();
+        assert!(s1.ensure_daily_backup().unwrap().is_some());
+        assert!(s1.ensure_daily_backup().unwrap().is_none());
+        drop(s1);
+
+        // 25 hours later -> runs another backup cleanly.
+        let s2 = Service::open_with(
+            &data,
+            ThemeDirs { themes, state },
+            Arc::new(FixedClock(1_700_000_000_000 + 25 * 60 * 60 * 1_000)),
+        )
+        .unwrap();
+        assert!(s2.ensure_daily_backup().unwrap().is_some());
+        assert_eq!(s2.backups_info().unwrap().count, 2);
     }
 }

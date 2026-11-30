@@ -2,8 +2,9 @@
 //! Thin command wrappers over the service. The bridge table must list the same names.
 
 use ant_center_service::{
-    core_statuses, AttentionDto, DiscoveredProjectDto, EdgeKindDto, EventDto, GraphDto, KindDto,
-    NodeDto, NodeFilter, NodePatch, NodePositionDto, ProjectDto, SettingsDto, StatusDto,
+    core_statuses, AttentionDto, BackupDto, BackupsInfoDto, DiscoveredProjectDto, EdgeKindDto,
+    EventDto, GraphDto, KindDto, NodeDto, NodeFilter, NodePatch, NodePositionDto, ProjectDto,
+    SettingsDto, StatusDto,
 };
 use kit_ipc::AppError;
 use kit_themes::ThemeIndex;
@@ -409,6 +410,18 @@ pub fn db_version(state: State<'_, AppState>) -> Result<i64, AppError> {
 
 #[tauri::command]
 #[specta::specta]
+pub fn backups_info(state: State<'_, AppState>) -> Result<BackupsInfoDto, AppError> {
+    state.service()?.backups_info()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn backup_create(state: State<'_, AppState>) -> Result<BackupDto, AppError> {
+    state.service()?.backup(None)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub fn settings_get(state: State<'_, AppState>) -> Result<SettingsDto, AppError> {
     state.service()?.get_settings()
 }
@@ -471,6 +484,8 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             events_recent,
             node_events,
             db_version,
+            backups_info,
+            backup_create,
             settings_get,
             settings_set,
             themes_list,

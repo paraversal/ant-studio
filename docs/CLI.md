@@ -7,8 +7,8 @@ The native command over the same service as the window. One JSON envelope, no de
 ```sh
 ant --json path
 ant init --name "Lancelot"          # inside the repo; idempotent
-ant node set v2-schema --kind milestone --title "v2 schema" --status active
-ant edge add export-json v2-schema --kind depends-on
+ant node set v1-schema --kind milestone --title "v1 schema" --status active
+ant edge add export-json v1-schema --kind depends-on
 ant next --json
 ```
 
@@ -28,7 +28,7 @@ Global flags:
 | Command | Purpose |
 | --- | --- |
 | `ant init [--slug] [--name] [--path]` | create the project for the current repo, or print the existing one |
-| `ant project list [--include-archived]`, `show`, `add`, `update`, `archive`, `unarchive`, `rm --yes` | projects |
+| `ant project list [--include-archived]`, `show`, `add`, `update`, `archive`, `unarchive`, `rm --yes`, `discover <dir> [--yes] [--pick <slug>]` | projects and folder discovery |
 | `ant kind list`, `add`, `update`, `rm` | node kinds; statuses are `id:tone` |
 | `ant edge-kind list`, `add`, `update`, `rm` | edge kinds; `solid` or `dashed` |
 | `ant node list [--kind] [--status] [--attention]`, `show`, `add`, `set`, `status`, `rm --yes` | nodes |
@@ -38,6 +38,10 @@ Global flags:
 | `ant next` | nodes whose status tone is `warning` or `danger` |
 | `ant log [--limit]` | recent events |
 | `ant doctor` | integrity, dangling edges, cross-project edges, unknown statuses |
+| `ant backup [--out <file>]` | write a SQLite `VACUUM INTO` copy (defaults to `backups/ant-<UTC>.db`, keeps 7 newest) |
+| `ant export [--out <file>]` | export one project (with `--project`) or all projects to versioned JSON (`schemaVersion: 1`) |
+| `ant import <file> --replace --yes` | replace current data atomically from an export JSON after taking a backup |
+| `ant open` | open or focus the **Ant Studio** desktop app (exits `3` if not installed) |
 | `ant path` | data directory and database path |
 | `ant schema` | machine-readable schema, defaults, commands and examples |
 
@@ -86,6 +90,8 @@ Codes: `validation`, `notFound`, `conflict`, `invalidState`, `io`, `cancelled`, 
 ## Agent rules
 
 Use `ant --agent-help` and `ant schema --json` before writing. Use the project's kinds;
-add a kind only when nothing fits. One node per meaningful unit, stable keys, statuses
-instead of duplicates, and an edge only for a real constraint, containment or evidence
-trail. Pass `--actor agent:<name>` and `--json`. Do not mass-delete.
+add a kind only when nothing fits, and mention any added kind. One node per meaningful
+unit, stable keys, `node set` to upsert, `node status` instead of duplicates, and an edge
+only for a real constraint, containment or evidence trail (`blocks`: blocker → blocked;
+`depends-on`: dependent → dependency). Pass `--actor agent:<name>` and `--json`, and do
+not mass-delete. See [`skills/ant/SKILL.md`](../skills/ant/SKILL.md).

@@ -100,6 +100,21 @@ deleted row. There is no deadline event.
 The database is `ant.db`, the settings file `settings.json`, and backups live under
 `backups/`. The app and CLI both call `ant_center_platform::data_dir`.
 
+## Backups and portable export
+
+- Backups use SQLite `VACUUM INTO` (`backups/ant-<UTC>.db`), keeping the seven newest copies
+  in the backups directory. The desktop app takes an automatic backup on launch when the
+  newest copy is more than 24 hours old; migrations, project deletes, and imports also
+  take a backup first.
+- `ant export` writes versioned JSON (`schemaVersion: 1`) containing projects, kinds,
+  edge kinds, nodes (including manual `(x, y)` positions), and edges without events. Paths
+  inside `$HOME` are shortened to `~/…` and expanded again on import.
+- `ant import <file> --replace --yes` rejects newer `schemaVersion` values, validates the
+  entire bundle upfront, takes a backup, and replaces rows in one SQLite transaction so an
+  open window reloads cleanly via `PRAGMA data_version`.
+- A database file that cannot be opened or has an unknown migration version is refused and
+  never overwritten.
+
 ## Migrations
 
 Forward-only SQL is embedded at compile time. `schema_migrations` records each version.

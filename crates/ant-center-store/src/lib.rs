@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ant_center_core::{
-    DefaultEdgeKind, DefaultKind, Edge, EdgeKind, EdgeStyle, Event, Node, NodeKind, Project, Status,
+    DefaultEdgeKind, DefaultKind, Edge, EdgeKind, EdgeStyle, Event, Node, NodeKind, Project,
+    Status, format_utc_compact,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -14,6 +15,8 @@ const MIGRATIONS: &[(&str, &str)] = &[(
     "0001_init",
     include_str!("../../../migrations/0001_init.sql"),
 )];
+
+pub const BACKUP_KEEP_COUNT: usize = 7;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -70,6 +73,57 @@ pub struct DoctorReport {
     pub cross_project_edges: Vec<i64>,
     pub unknown_statuses: Vec<String>,
     pub integrity: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportKindRecord {
+    pub slug: String,
+    pub label: String,
+    pub icon: String,
+    pub statuses: Vec<Status>,
+    pub default_status: String,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportEdgeKindRecord {
+    pub slug: String,
+    pub label: String,
+    pub inverse_label: String,
+    pub style: EdgeStyle,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportNodeRecord {
+    pub key: String,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    pub status: String,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportEdgeRecord {
+    pub from: String,
+    pub to: String,
+    pub kind: String,
+    pub note: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportProjectRecord {
+    pub slug: String,
+    pub name: String,
+    pub path: Option<String>,
+    pub description: String,
+    pub archived_at: Option<i64>,
+    pub kinds: Vec<ImportKindRecord>,
+    pub edge_kinds: Vec<ImportEdgeKindRecord>,
+    pub nodes: Vec<ImportNodeRecord>,
+    pub edges: Vec<ImportEdgeRecord>,
 }
 
 impl Store {
@@ -952,6 +1006,137 @@ impl Store {
             |row| row.get(0),
         )?)
     }
+
+    pub fn replace_all(
+        &self,
+        imported: &[ImportProjectRecord],
+        actor: &str,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let mut connection = self.connection.lock().map_err(|_| StoreError::Lock)?;
+        let transaction = connection.transaction()?;
+        transaction.execute("DELETE FROM edges", [])?;
+        transaction.execute("DELETE FROM nodes", [])?;
+        transaction.execute("DELETE FROM edge_kinds", [])?;
+        transaction.execute("DELETE FROM node_kinds", [])?;
+        transaction.execute("DELETE FROM events", [])?;
+        transaction.execute("DELETE FROM projects", [])?;
+
+        for project in imported {
+            transaction.execute(
+                "INSERT INTO projects (slug, name, path, description, created_at, updated_at, archived_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+                params![
+                    project.slug,
+                    project.name,
+                    project.path,
+                    project.description,
+                    now,
+                    project.archived_at
+                ],
+            )?;
+            let project_id = transaction.last_insert_rowid();
+
+            let mut kind_ids = std::collections::HashMap::new();
+            for kind in &project.kinds {
+                let statuses = serde_json::to_string(&kind.statuses).map_err(|error| {
+                    StoreError::Database(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+                })?;
+                transaction.execute(
+                    "INSERT INTO node_kinds (project_id, slug, label, icon, statuses, default_status, position, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+                    params![
+                        project_id,
+                        kind.slug,
+                        kind.label,
+                        kind.icon,
+                        statuses,
+                        kind.default_status,
+                        kind.position,
+                        now
+                    ],
+                )?;
+                kind_ids.insert(kind.slug.as_str(), transaction.last_insert_rowid());
+            }
+
+            let mut edge_kind_ids = std::collections::HashMap::new();
+            for kind in &project.edge_kinds {
+                transaction.execute(
+                    "INSERT INTO edge_kinds (project_id, slug, label, inverse_label, style, position, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+                    params![
+                        project_id,
+                        kind.slug,
+                        kind.label,
+                        kind.inverse_label,
+                        kind.style.value(),
+                        kind.position,
+                        now
+                    ],
+                )?;
+                edge_kind_ids.insert(kind.slug.as_str(), transaction.last_insert_rowid());
+            }
+
+            let mut node_ids = std::collections::HashMap::new();
+            for node in &project.nodes {
+                let kind_id = *kind_ids
+                    .get(node.kind.as_str())
+                    .ok_or_else(|| StoreError::NotFound(format!("node kind {:?}", node.kind)))?;
+                transaction.execute(
+                    "INSERT INTO nodes (project_id, kind_id, key, title, body, status, x, y, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+                    params![
+                        project_id,
+                        kind_id,
+                        node.key,
+                        node.title,
+                        node.body,
+                        node.status,
+                        node.x,
+                        node.y,
+                        now
+                    ],
+                )?;
+                node_ids.insert(node.key.as_str(), transaction.last_insert_rowid());
+            }
+
+            for edge in &project.edges {
+                let kind_id = *edge_kind_ids
+                    .get(edge.kind.as_str())
+                    .ok_or_else(|| StoreError::NotFound(format!("edge kind {:?}", edge.kind)))?;
+                let from_id = *node_ids
+                    .get(edge.from.as_str())
+                    .ok_or_else(|| StoreError::NotFound(format!("node {:?}", edge.from)))?;
+                let to_id = *node_ids
+                    .get(edge.to.as_str())
+                    .ok_or_else(|| StoreError::NotFound(format!("node {:?}", edge.to)))?;
+                transaction.execute(
+                    "INSERT INTO edges (project_id, kind_id, from_node_id, to_node_id, note, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                    params![project_id, kind_id, from_id, to_id, edge.note, now],
+                )?;
+            }
+
+            record(
+                &transaction,
+                now,
+                actor,
+                project_id,
+                "project",
+                project_id,
+                "imported",
+                format!(
+                    "imported project {} ({} nodes, {} edges)",
+                    project.slug,
+                    project.nodes.len(),
+                    project.edges.len()
+                ),
+            )?;
+        }
+
+        transaction.commit()?;
+        Ok(())
+    }
 }
 
 trait EdgeStyleSql {
@@ -1201,6 +1386,19 @@ fn scalar_ids(connection: &Connection, sql: &str) -> Result<Vec<i64>, StoreError
 }
 
 fn migrate(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    migrate_with(connection, path, MIGRATIONS, now_ms)
+}
+
+pub(crate) fn migrate_with(
+    connection: &mut Connection,
+    path: &Path,
+    migrations: &[(&str, &str)],
+    now_ms: i64,
+) -> Result<(), StoreError> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY NOT NULL)",
     )?;
@@ -1208,7 +1406,7 @@ fn migrate(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
         connection.query_row("SELECT COUNT(*) FROM schema_migrations", [], |row| {
             row.get(0)
         })?;
-    let known: Vec<String> = MIGRATIONS
+    let known: Vec<String> = migrations
         .iter()
         .map(|(version, _)| (*version).to_string())
         .collect();
@@ -1222,7 +1420,7 @@ fn migrate(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
             return Err(StoreError::NewerSchema);
         }
     }
-    let pending = MIGRATIONS.iter().any(|(version, _)| {
+    let pending = migrations.iter().any(|(version, _)| {
         !connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
@@ -1232,11 +1430,18 @@ fn migrate(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
             .unwrap_or(false)
     });
     if applied_count > 0 && pending && path.exists() {
-        let backup = backup_path(path);
+        let backups_dir = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("backups");
+        std::fs::create_dir_all(&backups_dir).map_err(|error| {
+            StoreError::Database(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+        })?;
+        let backup = next_backup_path(&backups_dir, now_ms);
         connection.execute("VACUUM INTO ?1", [backup.to_string_lossy()])?;
-        prune_backups(&backup)?;
+        prune_backups(&backups_dir, BACKUP_KEEP_COUNT)?;
     }
-    for (version, sql) in MIGRATIONS {
+    for (version, sql) in migrations {
         let applied: bool = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
             [version],
@@ -1256,36 +1461,49 @@ fn migrate(connection: &mut Connection, path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn backup_path(database: &Path) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or_default();
-    database
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("backups")
-        .join(format!("ant-{stamp}.db"))
+pub fn next_backup_path(backups_dir: &Path, now_ms: i64) -> PathBuf {
+    let stamp = format_utc_compact(now_ms);
+    let primary = backups_dir.join(format!("ant-{stamp}.db"));
+    if !primary.exists() {
+        return primary;
+    }
+    for index in 1..1_000 {
+        let candidate = backups_dir.join(format!("ant-{stamp}-{index}.db"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    backups_dir.join(format!("ant-{stamp}-{now_ms}.db"))
 }
 
-fn prune_backups(created: &Path) -> Result<(), StoreError> {
-    let Some(parent) = created.parent() else {
-        return Ok(());
-    };
-    let mut backups: Vec<PathBuf> = std::fs::read_dir(parent)
+pub fn prune_backups(backups_dir: &Path, keep: usize) -> Result<usize, StoreError> {
+    if !backups_dir.exists() {
+        return Ok(0);
+    }
+    let mut backups: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(backups_dir)
         .map_err(|error| {
             StoreError::Database(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
         })?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|value| value == "db"))
+        .map(|path| {
+            let modified = path
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .unwrap_or(UNIX_EPOCH);
+            (modified, path)
+        })
         .collect();
-    backups.sort();
-    while backups.len() > 7 {
-        let oldest = backups.remove(0);
-        let _ = std::fs::remove_file(oldest);
+    backups.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    let mut removed = 0;
+    while backups.len() > keep {
+        let (_, oldest) = backups.remove(0);
+        if std::fs::remove_file(oldest).is_ok() {
+            removed += 1;
+        }
     }
-    Ok(())
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -1506,5 +1724,94 @@ mod tests {
             .unwrap();
         assert_eq!(kind.statuses, statuses);
         assert!(store.delete_kind(kind.id, "test", 6).is_ok());
+    }
+
+    #[test]
+    fn pre_migration_backup_runs_and_prunes_to_seven() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("ant.db");
+        let store = Store::open(&db_path).unwrap();
+        let proj = project(&store);
+        let k = kind(&store, &proj, "task");
+        node(&store, &proj, &k, "before-migration");
+
+        // Pre-seed eight backups to confirm retention stays capped at BACKUP_KEEP_COUNT.
+        let backups_dir = dir.path().join("backups");
+        std::fs::create_dir_all(&backups_dir).unwrap();
+        for idx in 0..8 {
+            let p = backups_dir.join(format!("ant-20261129T00000{idx}Z.db"));
+            store.backup(&p).unwrap();
+        }
+        drop(store);
+
+        let mut connection = Connection::open(&db_path).unwrap();
+        let next_migrations = &[
+            MIGRATIONS[0],
+            (
+                "0002_test_table",
+                "CREATE TABLE IF NOT EXISTS test_marker (id INTEGER PRIMARY KEY);",
+            ),
+        ];
+        migrate_with(
+            &mut connection,
+            &db_path,
+            next_migrations,
+            1_796_000_000_000,
+        )
+        .unwrap();
+
+        let kept: Vec<_> = std::fs::read_dir(&backups_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "db"))
+            .collect();
+        assert_eq!(kept.len(), BACKUP_KEEP_COUNT);
+
+        // Confirm the backup taken before migration is a valid readable database with pre-migration rows
+        // and does NOT contain the new test_marker table.
+        let newest = kept
+            .iter()
+            .find(|path| {
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("ant-202611"))
+            })
+            .unwrap();
+        let backup_conn = Connection::open(newest).unwrap();
+        let count: i64 = backup_conn
+            .query_row(
+                "SELECT COUNT(*) FROM nodes WHERE key = 'before-migration'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+        let migrated_table: i64 = backup_conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'test_marker'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(migrated_table, 0);
+    }
+
+    #[test]
+    fn newer_schema_is_refused_without_overwriting() {
+        let dir = TempDir::new().unwrap();
+        let db_path = dir.path().join("ant.db");
+        let store = Store::open(&db_path).unwrap();
+        let conn = store.connection.lock().unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations (version) VALUES ('9999_future')",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        drop(store);
+
+        let reopened = Store::open(&db_path);
+        assert!(matches!(reopened, Err(StoreError::NewerSchema)));
     }
 }

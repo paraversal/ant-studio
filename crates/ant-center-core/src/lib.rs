@@ -300,6 +300,69 @@ pub fn slugify(value: &str) -> String {
     }
 }
 
+fn utc_parts(epoch_ms: i64) -> (i64, i64, i64, i64, i64, i64) {
+    let secs = epoch_ms.div_euclid(1_000);
+    let days = secs.div_euclid(86_400);
+    let sec_of_day = secs.rem_euclid(86_400);
+    let hour = sec_of_day / 3_600;
+    let minute = (sec_of_day % 3_600) / 60;
+    let second = sec_of_day % 60;
+
+    // Civil date conversion (Howard Hinnant's algorithm) in pure integer math.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if month <= 2 { 1 } else { 0 };
+    (year, month, day, hour, minute, second)
+}
+
+pub fn format_utc_compact(epoch_ms: i64) -> String {
+    let (year, month, day, hour, minute, second) = utc_parts(epoch_ms);
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+pub fn format_utc_rfc3339(epoch_ms: i64) -> String {
+    let (year, month, day, hour, minute, second) = utc_parts(epoch_ms);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+pub fn parse_utc_compact(raw: &str) -> Option<i64> {
+    if raw.len() < 16 || !raw.as_bytes().get(8).is_some_and(|b| *b == b'T') {
+        return None;
+    }
+    let z_pos = raw.find('Z')?;
+    if z_pos != 15 {
+        return None;
+    }
+    let year: i64 = raw[0..4].parse().ok()?;
+    let month: i64 = raw[4..6].parse().ok()?;
+    let day: i64 = raw[6..8].parse().ok()?;
+    let hour: i64 = raw[9..11].parse().ok()?;
+    let minute: i64 = raw[11..13].parse().ok()?;
+    let second: i64 = raw[13..15].parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1_000)
+}
+
 pub fn validate_title(raw: &str) -> Result<String, CoreError> {
     let title = raw.trim();
     if title.is_empty() {
@@ -576,5 +639,21 @@ mod tests {
         assert!(validate_coordinates(None, Some(1.0)).is_ok());
         assert!(validate_coordinates(Some(f64::INFINITY), None).is_err());
         assert!(validate_coordinates(None, Some(f64::NAN)).is_err());
+    }
+
+    #[test]
+    fn utc_timestamps_format_consistently() {
+        assert_eq!(format_utc_compact(0), "19700101T000000Z");
+        assert_eq!(format_utc_rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_utc_compact(1_700_000_000_000), "20231114T221320Z");
+        assert_eq!(
+            format_utc_rfc3339(1_700_000_000_000),
+            "2023-11-14T22:13:20Z"
+        );
+        assert_eq!(
+            parse_utc_compact("20231114T221320Z"),
+            Some(1_700_000_000_000)
+        );
+        assert_eq!(parse_utc_compact("20231114T221320-1Z"), None);
     }
 }

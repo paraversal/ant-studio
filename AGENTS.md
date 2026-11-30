@@ -78,3 +78,9 @@ tools/export-bindings/       writes the Specta bindings
 - Frontend: `bun run test`.
 - `bun run verify` is the gate.
 - Commit only when the user says so. Keep `kit.lock.json`.
+
+## Tracking work in Ant Studio
+
+- Read [`skills/ant/SKILL.md`](skills/ant/SKILL.md) when updating a repository's graph.
+- Run `ant --agent-help` and `ant schema --json` before writing; run `ant init` in the repo root.
+- Pass `--actor agent:<name>` and `--json`, use existing project kinds when they fit, upsert nodes via `ant node set`, and report created/updated keys.

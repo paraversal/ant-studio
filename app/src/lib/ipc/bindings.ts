@@ -35,6 +35,8 @@ export const commands = {
 	eventsRecent: (slug: string | null, limit: number | null) => typedError<EventDto[], AppError_Serialize>(__TAURI_INVOKE("events_recent", { slug, limit })),
 	nodeEvents: (slug: string, key: string, limit: number | null) => typedError<EventDto[], AppError_Serialize>(__TAURI_INVOKE("node_events", { slug, key, limit })),
 	dbVersion: () => typedError<number, AppError_Serialize>(__TAURI_INVOKE("db_version")),
+	backupsInfo: () => typedError<BackupsInfoDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("backups_info")),
+	backupCreate: () => typedError<BackupDto, AppError_Serialize>(__TAURI_INVOKE("backup_create")),
 	settingsGet: () => typedError<SettingsDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("settings_get")),
 	settingsSet: (settings: SettingsDto_Deserialize) => typedError<SettingsDto_Serialize, AppError_Serialize>(__TAURI_INVOKE("settings_set", { settings })),
 	themesList: () => typedError<ThemeIndex_Serialize, AppError_Serialize>(__TAURI_INVOKE("themes_list")),
@@ -75,6 +77,30 @@ export type AttentionDto = {
 	statusLabel: string,
 	tone: string,
 	reason: string,
+};
+
+export type BackupDto = {
+	path: string,
+	createdAt: number,
+	pruned: number,
+};
+
+export type BackupsInfoDto = BackupsInfoDto_Serialize | BackupsInfoDto_Deserialize;
+
+export type BackupsInfoDto_Deserialize = {
+	dir: string,
+	database: string,
+	latestPath?: string | null,
+	latestAt?: number | null,
+	count: number,
+};
+
+export type BackupsInfoDto_Serialize = {
+	dir: string,
+	database: string,
+	latestPath: string | null,
+	latestAt: number | null,
+	count: number,
 };
 
 export type DiscoveredProjectDto = {

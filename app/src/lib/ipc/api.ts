@@ -86,6 +86,8 @@ export const api = {
 	nodeEvents: (slug: string, key: string, limit = 5) =>
 		unwrap(commands.nodeEvents(slug, key, limit)),
 	dbVersion: () => unwrap(commands.dbVersion()),
+	backupsInfo: () => unwrap(commands.backupsInfo()),
+	createBackup: () => unwrap(commands.backupCreate()),
 	settingsGet: () => unwrap(commands.settingsGet()),
 	settingsSet: (settings: SettingsDto) => unwrap(commands.settingsSet(settings)),
 	themesList: () => unwrap(commands.themesList()),
