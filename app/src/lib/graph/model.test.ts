@@ -10,6 +10,8 @@ import {
 	signature,
 	slugify,
 	sortNodes,
+	stateDotTone,
+	stateToneOf,
 	statusLabel,
 	toneOf,
 	uniqueNodeKey
@@ -179,5 +181,51 @@ describe('graph model', () => {
 		const before = signature(draft);
 		draft.body = 'Edited';
 		expect(signature(draft)).not.toBe(before);
+	});
+
+	it('maps activity states consistently for card tinting and status dots', () => {
+		const extraKind: KindDto = {
+			id: 3,
+			slug: 'phase',
+			label: 'Phase',
+			icon: 'layers',
+			statuses: [
+				{ id: 'planned', label: 'Planned', tone: 'neutral' },
+				{ id: 'proposed', label: 'Proposed', tone: 'neutral' },
+				{ id: 'todo', label: 'Todo', tone: 'neutral' },
+				{ id: 'archived', label: 'Archived', tone: 'neutral' }
+			],
+			defaultStatus: 'planned',
+			position: 2
+		};
+		const g = makeGraph([
+			makeNode('a', 'task', 'done'),
+			makeNode('b', 'task', 'doing'),
+			makeNode('c', 'task', 'blocked'),
+			makeNode('d', 'gate', 'open'),
+			makeNode('e', 'phase', 'planned'),
+			makeNode('f', 'phase', 'proposed'),
+			makeNode('h', 'phase', 'todo'),
+			makeNode('i', 'phase', 'archived')
+		]);
+		g.kinds = [...g.kinds, extraKind];
+		const nodes = Object.fromEntries(g.nodes.map((n) => [n.key, n]));
+
+		expect(stateToneOf(g, nodes.a!)).toBe('done');
+		expect(stateDotTone(stateToneOf(g, nodes.a!))).toBe('success');
+		expect(stateToneOf(g, nodes.b!)).toBe('active');
+		expect(stateDotTone(stateToneOf(g, nodes.b!))).toBe('active');
+		expect(stateToneOf(g, nodes.c!)).toBe('danger');
+		expect(stateDotTone(stateToneOf(g, nodes.c!))).toBe('error');
+		expect(stateToneOf(g, nodes.d!)).toBe('warning');
+		expect(stateDotTone(stateToneOf(g, nodes.d!))).toBe('warning');
+		expect(stateToneOf(g, nodes.e!)).toBe('planned');
+		expect(stateDotTone(stateToneOf(g, nodes.e!))).toBe('planned');
+		expect(stateToneOf(g, nodes.f!)).toBe('proposed');
+		expect(stateDotTone(stateToneOf(g, nodes.f!))).toBe('proposed');
+		expect(stateToneOf(g, nodes.h!)).toBe('todo');
+		expect(stateDotTone(stateToneOf(g, nodes.h!))).toBe('todo');
+		expect(stateToneOf(g, nodes.i!)).toBe('muted');
+		expect(stateDotTone(stateToneOf(g, nodes.i!))).toBe('muted');
 	});
 });

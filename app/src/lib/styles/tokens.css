@@ -18,14 +18,14 @@
 	--color-warning: #9a5414;
 	--color-error: #9c3a2b;
 	--color-field: #fffdf7;
-	--color-series-1: #4f7fbf;
+	--color-series-1: #3470c9;
 	--color-series-2: #b06a2c;
 	--color-series-3: #4f8a5c;
-	--color-series-4: #8a5fa8;
+	--color-series-4: #7d48b5;
 	--color-series-5: #b34d63;
 	--color-series-6: #2f7f8a;
 	--color-series-7: #7a6a2f;
-	--color-series-8: #6a6a6a;
+	--color-series-8: #6e7076;
 
 	--font-ui: 'Atkinson Hyperlegible Next', system-ui, sans-serif;
 	--weight-regular: 400;
@@ -103,14 +103,14 @@
 	--color-warning: #eab54c;
 	--color-error: #ef746a;
 	--color-field: #121214;
-	--color-series-1: #7aa8ff;
+	--color-series-1: #6ba2ff;
 	--color-series-2: #f09a52;
 	--color-series-3: #6cc48e;
-	--color-series-4: #c4a0e0;
+	--color-series-4: #ba8cf2;
 	--color-series-5: #ef8fa3;
 	--color-series-6: #72c7cf;
 	--color-series-7: #d6c36a;
-	--color-series-8: #a0a0a4;
+	--color-series-8: #909298;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -132,13 +132,13 @@
 		--color-warning: #eab54c;
 		--color-error: #ef746a;
 		--color-field: #121214;
-		--color-series-1: #7aa8ff;
+		--color-series-1: #6ba2ff;
 		--color-series-2: #f09a52;
 		--color-series-3: #6cc48e;
-		--color-series-4: #c4a0e0;
+		--color-series-4: #ba8cf2;
 		--color-series-5: #ef8fa3;
 		--color-series-6: #72c7cf;
 		--color-series-7: #d6c36a;
-		--color-series-8: #a0a0a4;
+		--color-series-8: #909298;
 	}
 }

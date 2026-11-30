@@ -14,9 +14,9 @@
 		edgesForNode,
 		kindOf,
 		nodeByKey,
+		stateDotTone,
+		stateToneOf,
 		statusLabel,
-		toneDotClass,
-		toneOf,
 		uniqueNodeKey,
 		type NodeDraft
 	} from '#lib/graph/model';
@@ -219,7 +219,7 @@
 					{#each prerequisites as key (key)}
 						{@const item = nodeByKey(graph, key)}
 						<div class="prereq-row">
-							{#if item}<Dot tone={toneDotClass(toneOf(graph, item))} />{/if}
+							{#if item}<Dot tone={stateDotTone(stateToneOf(graph, item))} />{/if}
 							<button type="button" class="other" onclick={() => onselect(key)}>
 								{item?.title ?? key}
 							</button>
@@ -234,7 +234,7 @@
 							{#each indirect as key (key)}
 								{@const item = nodeByKey(graph, key)}
 								<div class="prereq-row">
-									{#if item}<Dot tone={toneDotClass(toneOf(graph, item))} />{/if}
+									{#if item}<Dot tone={stateDotTone(stateToneOf(graph, item))} />{/if}
 									<button type="button" class="other" onclick={() => onselect(key)}>
 										{item?.title ?? key}
 									</button>

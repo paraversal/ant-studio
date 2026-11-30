@@ -34,8 +34,9 @@
 		nodeByKey,
 		signature,
 		sortNodes,
+		stateDotTone,
+		stateToneOf,
 		statusLabel,
-		toneDotClass,
 		toneOf,
 		type Filter,
 		type NodeDraft,
@@ -609,6 +610,29 @@
 		}
 	}
 
+	async function moveGroup(moves: Array<{ key: string; x: number; y: number }>): Promise<void> {
+		if (!graph || moves.length === 0) return;
+		const manual = layoutMode === 'free';
+		const moved = { ...positions };
+		for (const item of moves) moved[item.key] = { x: item.x, y: item.y };
+		try {
+			const payload = manual
+				? moves
+				: Object.entries(moved).map(([key, point]) => ({ key, ...point }));
+			const next = await api.moveNodes(slug, payload);
+			if (next.project.slug !== slug) return;
+			graph = next;
+			if (!manual) {
+				layoutMode = 'free';
+				localStorage.setItem(`ant:layout:${slug}`, 'free');
+				syncUrl();
+			}
+		} catch (cause) {
+			showToast(errorText(cause), { tone: 'problem' });
+			void loadGraph(false);
+		}
+	}
+
 	async function tidy(): Promise<void> {
 		if (!graph || tidying) return;
 		tidying = true;
@@ -997,6 +1021,7 @@
 				<GraphCanvas
 					{graph}
 					{positions}
+					sizes={cascade?.sizes ?? {}}
 					{selectedKey}
 					{pathKeys}
 					{visible}
@@ -1007,6 +1032,7 @@
 					onselect={requestSelect}
 					onopen={requestSelect}
 					onmove={(key, x, y) => void moveNode(key, x, y)}
+					onmovegroup={(moves) => void moveGroup(moves)}
 				>
 					{#snippet layoutControls()}
 						<Select
@@ -1116,7 +1142,7 @@
 									</td>
 									<td>
 										<span class="status-cell">
-											<Dot tone={toneDotClass(toneOf(graph, node))} />
+											<Dot tone={stateDotTone(stateToneOf(graph, node))} />
 											{statusLabel(graph, node)}
 										</span>
 									</td>

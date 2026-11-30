@@ -189,6 +189,30 @@ export function sortNodes(
 	});
 }
 
+export type StateTone =
+	'done' | 'active' | 'warning' | 'danger' | 'proposed' | 'planned' | 'todo' | 'muted';
+
+export function stateToneOf(graph: GraphDto, node: NodeDto): StateTone {
+	const tone = toneOf(graph, node);
+	if (tone === 'done') return 'done';
+	if (tone === 'active') return 'active';
+	if (tone === 'warning') return 'warning';
+	if (tone === 'danger') return 'danger';
+	const status = node.status.toLowerCase();
+	if (status === 'proposed' || status === 'question') return 'proposed';
+	if (status === 'planned') return 'planned';
+	if (status === 'todo' || status === 'open') return 'todo';
+	return 'muted';
+}
+
+export function stateDotTone(
+	state: StateTone
+): 'muted' | 'active' | 'success' | 'warning' | 'error' | 'proposed' | 'planned' | 'todo' {
+	if (state === 'done') return 'success';
+	if (state === 'danger') return 'error';
+	return state;
+}
+
 export function toneDotClass(tone: string): 'muted' | 'info' | 'success' | 'warning' | 'error' {
 	if (tone === 'warning') return 'warning';
 	if (tone === 'danger') return 'error';

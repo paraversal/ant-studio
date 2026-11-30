@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { EdgeDto, EdgeKindDto, KindDto, NodeDto, StatusDto } from '#lib/ipc/bindings';
-import { layoutGraph, NODE_HEIGHT, NODE_WIDTH } from './layout';
+import {
+	layoutGraph,
+	MAX_NODE_WIDTH,
+	MIN_NODE_WIDTH,
+	NODE_HEIGHT,
+	NODE_WIDTH,
+	nodeSize
+} from './layout';
 
 const statuses: StatusDto[] = [
 	{ id: 'todo', label: 'Todo', tone: 'neutral' },
@@ -178,8 +185,8 @@ describe('dependency cascade', () => {
 		);
 		expect(normal.positions.a).toEqual({ x: 900, y: 700 });
 		expect(tidy.positions.a).toEqual({ x: 0, y: 0 });
-		expect(normal.width).toBeGreaterThanOrEqual(900 + NODE_WIDTH);
-		expect(normal.height).toBeGreaterThanOrEqual(700 + NODE_HEIGHT);
+		expect(normal.width).toBeGreaterThanOrEqual(900 + normal.sizes.a!.width);
+		expect(normal.height).toBeGreaterThanOrEqual(700 + normal.sizes.a!.height);
 	});
 
 	it.each([30, 200])('places %i mixed linked and unlinked nodes without overlap', (count) => {
@@ -191,14 +198,22 @@ describe('dependency cascade', () => {
 			.map((entry, i) =>
 				edge(entry.key, `n${Math.floor(i / 2)}`, i % 3 ? 'blocks' : 'relates-to', i + 1)
 			);
-		const points = Object.values(layout(nodes, edges, 'n0').positions);
-		expect(points).toHaveLength(count);
+		const result = layout(nodes, edges, 'n0');
+		const entries = Object.entries(result.positions);
+		expect(entries).toHaveLength(count);
 		expect(
-			points.every((a, i) =>
-				points
-					.slice(i + 1)
-					.every((b) => Math.abs(a.x - b.x) >= NODE_WIDTH || Math.abs(a.y - b.y) >= NODE_HEIGHT)
-			)
+			entries.every(([kA, a], i) => {
+				const sA = result.sizes[kA] ?? { width: NODE_WIDTH, height: NODE_HEIGHT };
+				return entries.slice(i + 1).every(([kB, b]) => {
+					const sB = result.sizes[kB] ?? { width: NODE_WIDTH, height: NODE_HEIGHT };
+					return (
+						a.x + sA.width <= b.x ||
+						b.x + sB.width <= a.x ||
+						a.y + sA.height <= b.y ||
+						b.y + sB.height <= a.y
+					);
+				});
+			})
 		).toBe(true);
 	});
 
@@ -209,5 +224,127 @@ describe('dependency cascade', () => {
 			'v2'
 		);
 		expect(result.path.sort()).toEqual(['a', 'b']);
+	});
+
+	it('pulls late-feeding roots next to their targets instead of stranding them at x=0', () => {
+		const result = layout(
+			[node('a'), node('b'), node('c'), node('late-decision'), node('v2', 'release')],
+			[
+				edge('a', 'b', 'blocks', 1),
+				edge('b', 'c', 'blocks', 2),
+				edge('c', 'v2', 'blocks', 3),
+				edge('late-decision', 'c', 'blocks', 4)
+			],
+			'v2'
+		);
+		expect(result.positions['late-decision']!.x).toBe(result.positions.b!.x);
+		expect(result.positions['late-decision']!.x).toBeGreaterThan(result.positions.a!.x);
+	});
+
+	it('places a soft-only node in the column of its hard-cascade neighbor without overlap', () => {
+		const result = layout(
+			[node('a'), node('b'), node('validator')],
+			[edge('a', 'b', 'blocks', 1), edge('validator', 'b', 'relates-to', 2)]
+		);
+		expect(result.positions.validator!.x).toBe(result.positions.b!.x);
+		expect(Math.abs(result.positions.validator!.y - result.positions.b!.y)).toBeGreaterThanOrEqual(
+			result.sizes.b!.height
+		);
+	});
+
+	it('sizes short titles narrower and wraps longer titles taller without truncation', () => {
+		const shortSize = nodeSize({ title: '5-6 PDF', status: 'todo' }, 'Todo');
+		const longSize = nodeSize(
+			{
+				title: '7a-1 Trial folder, spec excerpt, skeleton, hidden tests',
+				status: 'done'
+			},
+			'Done'
+		);
+		expect(shortSize.width).toBeGreaterThanOrEqual(MIN_NODE_WIDTH);
+		expect(shortSize.width).toBeLessThan(MAX_NODE_WIDTH);
+		expect(longSize.width).toBeGreaterThan(shortSize.width);
+		expect(longSize.height).toBeGreaterThan(shortSize.height);
+	});
+
+	it('encompasses phase children in non-overlapping phase panes while preserving cross-phase flow', () => {
+		const phase: KindDto = {
+			id: 3,
+			slug: 'phase',
+			label: 'Phase',
+			icon: 'layers',
+			statuses,
+			defaultStatus: 'todo',
+			position: 2
+		};
+		const contains: EdgeKindDto = { ...solid, slug: 'contains', label: 'contains' };
+		const p0 = node('p0', 'phase');
+		const p1 = node('p1', 'phase');
+		const t0 = node('t0');
+		const t1 = node('t1');
+		const t2 = node('t2');
+		const t3 = node('t3');
+		const result = layoutGraph(
+			{
+				nodes: [p0, p1, t0, t1, t2, t3],
+				edges: [
+					edge('p0', 't0', 'contains', 1),
+					edge('p0', 't1', 'contains', 2),
+					edge('p1', 't2', 'contains', 3),
+					edge('p1', 't3', 'contains', 4),
+					edge('t0', 't1', 'blocks', 5),
+					edge('t1', 't2', 'blocks', 6),
+					edge('t2', 't3', 'blocks', 7)
+				],
+				kinds: [task, release, phase],
+				edgeKinds: [solid, dashed, contains],
+				free: false,
+				useManual: false
+			},
+			null
+		);
+
+		const pane0 = result.panes.p0!;
+		const pane1 = result.panes.p1!;
+		expect(pane0).toBeTruthy();
+		expect(pane1).toBeTruthy();
+		// Cross-phase flow places phase 1 cleanly to the right of phase 0 with zero overlap.
+		expect(pane0.x + pane0.width).toBeLessThan(pane1.x);
+		// Intra-phase flow stacks children downward cleanly inside each pane.
+		expect(result.positions.t0!.y).toBeLessThan(result.positions.t1!.y);
+		expect(result.positions.t2!.y).toBeLessThan(result.positions.t3!.y);
+		for (const key of ['t0', 't1']) {
+			const pt = result.positions[key]!;
+			const sz = result.sizes[key]!;
+			expect(pt.x).toBeGreaterThanOrEqual(pane0.x);
+			expect(pt.y).toBeGreaterThan(pane0.y);
+			expect(pt.x + sz.width).toBeLessThanOrEqual(pane0.x + pane0.width);
+			expect(pt.y + sz.height).toBeLessThanOrEqual(pane0.y + pane0.height);
+		}
+	});
+
+	it('keeps phases without contains children as standalone cards rather than empty panes', () => {
+		const phase: KindDto = {
+			id: 3,
+			slug: 'phase',
+			label: 'Phase',
+			icon: 'layers',
+			statuses,
+			defaultStatus: 'todo',
+			position: 2
+		};
+		const result = layoutGraph(
+			{
+				nodes: [node('empty-phase', 'phase')],
+				edges: [],
+				kinds: [task, phase],
+				edgeKinds: [solid],
+				free: false,
+				useManual: false
+			},
+			null
+		);
+		expect(result.panes['empty-phase']).toBeUndefined();
+		expect(result.unlinked).toEqual(['empty-phase']);
 	});
 });
